@@ -15,7 +15,10 @@ application {
 kotlin {
     jvmToolchain(21)
 }
+
 dependencies {
+
+    // Dependencias principales de Ktor
     implementation(ktorLibs.serialization.kotlinx.json)
     implementation(ktorLibs.server.callLogging)
     implementation(ktorLibs.server.config.yaml)
@@ -26,9 +29,21 @@ dependencies {
     implementation(ktorLibs.server.statusPages)
     implementation(libs.logback.classic)
 
+    // Base de datos PostgreSQL
     implementation("org.postgresql:postgresql:42.7.8")
     implementation("com.zaxxer:HikariCP:6.3.0")
 
+    // Autenticacion y seguridad JWT
+    implementation("io.ktor:ktor-server-auth:3.6.0")
+    implementation("io.ktor:ktor-server-auth-jwt:3.6.0")
+
+    // Notificaciones Push
+    implementation("com.google.firebase:firebase-admin:9.4.3")
+
+    // Proteccion y verificacion de contrasenas
+    implementation("at.favre.lib:bcrypt:0.10.2")
+
+    // Pruebas del backend
     testImplementation(kotlin("test"))
     testImplementation(ktorLibs.server.testHost)
 }
