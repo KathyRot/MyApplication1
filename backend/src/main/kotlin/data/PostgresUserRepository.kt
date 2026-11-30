@@ -19,7 +19,10 @@ data class PostgresUser(
     val role: Role,
     val telefono: String?,
     val fechaRegistro: OffsetDateTime,
-    val activo: Boolean
+    val activo: Boolean,
+    val colonia: String? = null,
+    val avatarUrl: String? = null,
+    val fechaActualizacion: OffsetDateTime? = null
 ) {
     val fullName: String
         get() = "$nombre $apellido".trim()
@@ -37,7 +40,10 @@ class PostgresUserRepository {
             rol,
             telefono,
             fecha_registro,
-            activo
+            activo,
+            colonia,
+            avatar_url,
+            fecha_actualizacion
         FROM public.usuarios
     """.trimIndent()
 
@@ -138,7 +144,13 @@ class PostgresUserRepository {
                 "fecha_registro",
                 OffsetDateTime::class.java
             ),
-            activo = result.getBoolean("activo")
+            activo = result.getBoolean("activo"),
+            colonia = result.getString("colonia"),
+            avatarUrl = result.getString("avatar_url"),
+            fechaActualizacion = result.getObject(
+                "fecha_actualizacion",
+                OffsetDateTime::class.java
+            )
         )
     }
 }

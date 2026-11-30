@@ -29,14 +29,18 @@ data class PerfilCiudadanoResponse(
     val email: String,
     val telefono: String?,
     val role: Role,
-    val fechaRegistro: String
+    val fechaRegistro: String,
+    val colonia: String? = null,
+    val avatarUrl: String? = null,
+    val fechaActualizacion: String? = null
 )
 
 @Serializable
 data class ActualizarPerfilRequest(
     val nombre: String,
     val apellido: String,
-    val telefono: String? = null
+    val telefono: String? = null,
+    val colonia: String? = null
 )
 
 @Serializable
@@ -103,7 +107,11 @@ fun Route.perfilRoutes() {
                     telefono = usuario.telefono,
                     role = usuario.role,
                     fechaRegistro =
-                        usuario.fechaRegistro.toString()
+                        usuario.fechaRegistro.toString(),
+                    colonia = usuario.colonia,
+                    avatarUrl = usuario.avatarUrl,
+                    fechaActualizacion =
+                        usuario.fechaActualizacion?.toString()
                 )
 
                 call.respond(
@@ -142,6 +150,8 @@ fun Route.perfilRoutes() {
                     ?.trim()
                     ?.takeIf { it.isNotEmpty() }
 
+                val colonia = solicitud.colonia?.trim()
+
                 if (nombre.isBlank() ||
                     apellido.isBlank() ||
                     nombre.length > 100 ||
@@ -177,12 +187,29 @@ fun Route.perfilRoutes() {
                     return@put
                 }
 
+                // VALIDAR COLONIA
+                if (colonia != null &&
+                    (colonia.isBlank() || colonia.length > 150)
+                ) {
+
+                    call.respond(
+                        HttpStatusCode.BadRequest,
+                        AuthMessageResponse(
+                            false,
+                            "Ingresa una colonia válida de hasta 150 caracteres"
+                        )
+                    )
+
+                    return@put
+                }
+
                 val actualizado =
                     perfilRepository.actualizarPerfil(
                         usuarioId = usuarioId,
                         nombre = nombre,
                         apellido = apellido,
-                        telefono = telefono
+                        telefono = telefono,
+                        colonia = colonia
                     )
 
                 if (!actualizado) {

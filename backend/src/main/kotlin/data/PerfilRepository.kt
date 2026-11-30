@@ -11,14 +11,16 @@ class PerfilRepository {
         usuarioId: Long,
         nombre: String,
         apellido: String,
-        telefono: String?
+        telefono: String?,
+        colonia: String?
     ): Boolean = withContext(Dispatchers.IO) {
 
         val sql = """
             UPDATE public.usuarios
             SET nombre = ?,
                 apellido = ?,
-                telefono = ?
+                telefono = ?,
+                colonia = COALESCE(?, colonia)
             WHERE id_usuario = ?
               AND activo = TRUE
               AND rol = 'CIUDADANO'
@@ -31,7 +33,8 @@ class PerfilRepository {
                 statement.setString(1, nombre)
                 statement.setString(2, apellido)
                 statement.setString(3, telefono)
-                statement.setLong(4, usuarioId)
+                statement.setString(4, colonia)
+                statement.setLong(5, usuarioId)
 
                 statement.executeUpdate() == 1
             }

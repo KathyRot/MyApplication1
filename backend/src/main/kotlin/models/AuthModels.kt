@@ -20,7 +20,10 @@ data class AuthUserDto(
     val role: Role,
     val nombre: String,
     val apellido: String,
-    val telefono: String? = null
+    val telefono: String? = null,
+    val colonia: String? = null,
+    val avatarUrl: String? = null,
+    val fechaActualizacion: String? = null
 )
 
 // Respuesta del inicio de sesion
@@ -49,6 +52,9 @@ fun PostgresUser.toAuthDto(): AuthUserDto {
         role = role,
         nombre = nombre,
         apellido = apellido,
-        telefono = telefono
+        telefono = telefono,
+        colonia = colonia,
+        avatarUrl = avatarUrl,
+        fechaActualizacion = fechaActualizacion?.toString()
     )
 }
