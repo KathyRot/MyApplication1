@@ -127,7 +127,7 @@ fun LoginScreen(
                         color = MaterialTheme.colorScheme.onPrimary
                     )
                 } else {
-                    Text("Ingresar a EcoSuma")
+                    Text("Comenzar a reciclar")
                 }
             }
 
