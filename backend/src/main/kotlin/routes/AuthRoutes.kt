@@ -136,10 +136,17 @@ private suspend fun procesarInicioSesion(
         return
     }
 
-    // Generar token JWT
+    // Generar JWT con la versión real del usuario
     val token = JwtService.generateToken(
         userId = user.id,
-        role = user.role
+        role = user.role,
+        versionToken = user.versionToken
+    )
+
+    // Evitar almacenar el token en caché
+    call.response.headers.append(
+        "Cache-Control",
+        "no-store"
     )
 
     // Devolver los datos del usuario autenticado

@@ -20,6 +20,8 @@ object JwtService {
 
     const val REALM = "EcoSuma"
 
+    const val TOKEN_VERSION_CLAIM = "version_token"
+
     private val algorithm: Algorithm by lazy {
 
         val secret = System.getenv("ECOSUMA_JWT_SECRET")
@@ -32,11 +34,19 @@ object JwtService {
         Algorithm.HMAC256(secret)
     }
 
-    // Generar token según el rol del usuario
-    fun generateToken(userId: Long, role: Role): String {
+    // Generar token segun el rol y la version de sesion
+    fun generateToken(
+        userId: Long,
+        role: Role,
+        versionToken: Long
+    ): String {
 
         require(userId > 0) {
-            "El identificador del usuario debe ser válido"
+            "El identificador del usuario debe ser valido"
+        }
+
+        require(versionToken >= 0) {
+            "La version del token no puede ser negativa"
         }
 
         val now = Instant.now()
@@ -63,6 +73,7 @@ object JwtService {
             .withSubject(userId.toString())
             .withClaim("role", role.name)
             .withClaim("client", client)
+            .withClaim(TOKEN_VERSION_CLAIM, versionToken)
             .withJWTId(UUID.randomUUID().toString())
             .withIssuedAt(Date.from(now))
             .withExpiresAt(
@@ -73,7 +84,7 @@ object JwtService {
             .sign(algorithm)
     }
 
-    // Verificador exclusivo para la aplicación móvil
+    // Verificador exclusivo para la aplicacion movil
     fun mobileVerifier(): JWTVerifier {
 
         return JWT.require(algorithm)
@@ -83,10 +94,11 @@ object JwtService {
             .withClaim("role", Role.CIUDADANO.name)
             .withClaimPresence("sub")
             .withClaimPresence("exp")
+            .withClaimPresence(TOKEN_VERSION_CLAIM)
             .build()
     }
 
-    // Verificador exclusivo para la aplicación web
+    // Verificador exclusivo para la aplicacion web
     fun webVerifier(): JWTVerifier {
 
         return JWT.require(algorithm)
@@ -96,7 +108,20 @@ object JwtService {
             .withClaimPresence("role")
             .withClaimPresence("sub")
             .withClaimPresence("exp")
+            .withClaimPresence(TOKEN_VERSION_CLAIM)
             .build()
+    }
+
+    // Comprobar que la version del JWT siga vigente
+    fun versionTokenValida(
+        versionJwt: Long?,
+        versionUsuario: Long
+    ): Boolean {
+
+        return versionJwt != null &&
+                versionJwt >= 0 &&
+                versionUsuario >= 0 &&
+                versionJwt == versionUsuario
     }
 
     // Mantener compatibilidad con las rutas existentes

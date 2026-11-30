@@ -43,9 +43,15 @@ fun Application.configureSecurity() {
                     .getClaim("role")
                     .asString()
 
+                val versionJwt = credential.payload
+                    .getClaim(JwtService.TOKEN_VERSION_CLAIM)
+                    .asLong()
+
                 if (userId == null ||
                     userId <= 0 ||
-                    tokenRole != Role.CIUDADANO.name
+                    tokenRole != Role.CIUDADANO.name ||
+                    versionJwt == null ||
+                    versionJwt < 0
                 ) {
 
                     null
@@ -56,7 +62,11 @@ fun Application.configureSecurity() {
 
                     if (user != null &&
                         user.activo &&
-                        user.role == Role.CIUDADANO
+                        user.role == Role.CIUDADANO &&
+                        JwtService.versionTokenValida(
+                            versionJwt = versionJwt,
+                            versionUsuario = user.versionToken
+                        )
                     ) {
 
                         JWTPrincipal(credential.payload)
@@ -98,6 +108,10 @@ fun Application.configureSecurity() {
                     .getClaim("role")
                     .asString()
 
+                val versionJwt = credential.payload
+                    .getClaim(JwtService.TOKEN_VERSION_CLAIM)
+                    .asLong()
+
                 val rolesPermitidos = setOf(
                     Role.ADMINISTRADOR.name,
                     Role.ACOPIO.name
@@ -105,7 +119,9 @@ fun Application.configureSecurity() {
 
                 if (userId == null ||
                     userId <= 0 ||
-                    tokenRole !in rolesPermitidos
+                    tokenRole !in rolesPermitidos ||
+                    versionJwt == null ||
+                    versionJwt < 0
                 ) {
 
                     null
@@ -117,7 +133,11 @@ fun Application.configureSecurity() {
                     if (user != null &&
                         user.activo &&
                         user.role.name == tokenRole &&
-                        user.role.name in rolesPermitidos
+                        user.role.name in rolesPermitidos &&
+                        JwtService.versionTokenValida(
+                            versionJwt = versionJwt,
+                            versionUsuario = user.versionToken
+                        )
                     ) {
 
                         JWTPrincipal(credential.payload)

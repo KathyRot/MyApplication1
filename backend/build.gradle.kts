@@ -37,6 +37,9 @@ dependencies {
     implementation("io.ktor:ktor-server-auth:3.6.0")
     implementation("io.ktor:ktor-server-auth-jwt:3.6.0")
 
+    // Proteccion contra solicitudes excesivas
+    implementation("io.ktor:ktor-server-rate-limit:3.6.0")
+
     // Notificaciones Push
     implementation("com.google.firebase:firebase-admin:9.4.3")
 

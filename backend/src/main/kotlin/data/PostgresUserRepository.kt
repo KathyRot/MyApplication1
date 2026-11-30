@@ -20,6 +20,7 @@ data class PostgresUser(
     val telefono: String?,
     val fechaRegistro: OffsetDateTime,
     val activo: Boolean,
+    val versionToken: Long,
     val colonia: String? = null,
     val avatarUrl: String? = null,
     val fechaActualizacion: OffsetDateTime? = null
@@ -41,6 +42,7 @@ class PostgresUserRepository {
             telefono,
             fecha_registro,
             activo,
+            version_token,
             colonia,
             avatar_url,
             fecha_actualizacion
@@ -132,6 +134,12 @@ class PostgresUserRepository {
     // Convertir un registro de PostgreSQL a Kotlin
     private fun mapUser(result: ResultSet): PostgresUser {
 
+        val versionToken = result.getLong("version_token")
+
+        check(!result.wasNull() && versionToken >= 0) {
+            "La version del token almacenada no es valida"
+        }
+
         return PostgresUser(
             id = result.getLong("id_usuario"),
             nombre = result.getString("nombre"),
@@ -145,6 +153,7 @@ class PostgresUserRepository {
                 OffsetDateTime::class.java
             ),
             activo = result.getBoolean("activo"),
+            versionToken = versionToken,
             colonia = result.getString("colonia"),
             avatarUrl = result.getString("avatar_url"),
             fechaActualizacion = result.getObject(

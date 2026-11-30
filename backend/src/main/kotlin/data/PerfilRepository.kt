@@ -7,6 +7,8 @@ import kotlinx.coroutines.withContext
 
 class PerfilRepository {
 
+    // ACTUALIZAR DATOS DEL PERFIL
+
     suspend fun actualizarPerfil(
         usuarioId: Long,
         nombre: String,
@@ -41,13 +43,15 @@ class PerfilRepository {
         }
     }
 
+    // ACTUALIZAR CONTRASENA E INVALIDAR RECUPERACIONES
+
     suspend fun actualizarPassword(
         usuarioId: Long,
         hashAnterior: String,
         nuevoHash: String
     ): Boolean = withContext(Dispatchers.IO) {
 
-        val sql = """
+        val sqlActualizarPassword = """
             UPDATE public.usuarios
             SET password_hash = ?
             WHERE id_usuario = ?
@@ -56,15 +60,78 @@ class PerfilRepository {
               AND rol = 'CIUDADANO'
         """.trimIndent()
 
+        val sqlInvalidarRecuperaciones = """
+            UPDATE public.recuperacion_password
+            SET invalidado = TRUE
+            WHERE id_usuario = ?
+              AND utilizado = FALSE
+              AND invalidado = FALSE
+        """.trimIndent()
+
         DatabaseFactory.getConnection().use { connection ->
 
-            connection.prepareStatement(sql).use { statement ->
+            // INICIAR TRANSACCION
 
-                statement.setString(1, nuevoHash)
-                statement.setLong(2, usuarioId)
-                statement.setString(3, hashAnterior)
+            connection.autoCommit = false
 
-                statement.executeUpdate() == 1
+            try {
+
+                // ACTUALIZAR CONTRASENA DEL USUARIO
+
+                val actualizado = connection
+                    .prepareStatement(sqlActualizarPassword)
+                    .use { statement ->
+
+                        statement.setString(1, nuevoHash)
+                        statement.setLong(2, usuarioId)
+                        statement.setString(3, hashAnterior)
+
+                        statement.executeUpdate() == 1
+                    }
+
+                if (!actualizado) {
+
+                    connection.rollback()
+
+                    false
+
+                } else {
+
+                    // INVALIDAR CODIGOS Y TOKENS
+                    // DE RECUPERACION ANTERIORES
+
+                    connection
+                        .prepareStatement(
+                            sqlInvalidarRecuperaciones
+                        )
+                        .use { statement ->
+
+                            statement.setLong(1, usuarioId)
+
+                            statement.executeUpdate()
+                        }
+
+                    // CONFIRMAR TODAS LAS OPERACIONES
+
+                    connection.commit()
+
+                    true
+                }
+
+            } catch (error: Throwable) {
+
+                // REVERTIR CAMBIOS SI OCURRE UN ERROR
+
+                try {
+
+                    connection.rollback()
+
+                } catch (rollbackError: Throwable) {
+
+                    error.addSuppressed(rollbackError)
+                }
+
+                throw error
             }
         }
     }

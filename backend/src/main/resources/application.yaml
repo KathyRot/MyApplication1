@@ -10,5 +10,6 @@ ktor:
       - com.ecosuma.HttpKt.configureHttp
       - com.ecosuma.SerializationKt.configureSerialization
       - com.ecosuma.StatusPagesKt.configureStatusPages
+      - com.ecosuma.security.RecoveryRateLimitKt.configureRecoveryRateLimit
       - com.ecosuma.SecurityKt.configureSecurity
       - com.ecosuma.RoutingKt.configureRouting

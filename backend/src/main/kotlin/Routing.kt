@@ -2,18 +2,21 @@
 package com.ecosuma
 
 import com.ecosuma.database.DatabaseFactory
+import com.ecosuma.email.RecoveryEmailQueue
 import com.ecosuma.routes.authRoutes
 import com.ecosuma.routes.materialRoutes
 import com.ecosuma.routes.centroAcopioRoutes
 import com.ecosuma.routes.registroReciclajeRoutes
-import com.ecosuma.security.JwtService
-import io.ktor.server.application.Application
-import io.ktor.server.response.respondText
-import io.ktor.server.routing.get
-import io.ktor.server.routing.routing
 import com.ecosuma.routes.perfilRoutes
 import com.ecosuma.routes.dashboardRoutes
 import com.ecosuma.routes.beneficioRoutes
+import com.ecosuma.routes.recoveryRoutes
+import com.ecosuma.security.JwtService
+import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationStopping
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.get
+import io.ktor.server.routing.routing
 
 fun Application.configureRouting() {
 
@@ -34,11 +37,28 @@ fun Application.configureRouting() {
 
             throw IllegalStateException(
                 "EcoSuma: no se pudo comprobar " +
-                        "la conexión con PostgreSQL"
+                        "la conexion con PostgreSQL"
             )
         }
 
         JwtService.verifier()
+    }
+
+    // CREAR COLA DE RECUPERACION
+
+    val recoveryEmailQueue = if (postgresEnabled) {
+
+        RecoveryEmailQueue(this).also { queue ->
+
+            monitor.subscribe(ApplicationStopping) {
+
+                queue.cerrar()
+            }
+        }
+
+    } else {
+
+        null
     }
 
     routing {
@@ -55,6 +75,12 @@ fun Application.configureRouting() {
             perfilRoutes()
             dashboardRoutes()
             beneficioRoutes()
+
+            // Recuperacion de contrasena
+
+            recoveryRoutes(
+                requireNotNull(recoveryEmailQueue)
+            )
         }
 
         get("/") {
