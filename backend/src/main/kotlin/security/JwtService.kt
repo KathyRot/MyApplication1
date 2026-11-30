@@ -12,7 +12,10 @@ import java.util.UUID
 object JwtService {
 
     private const val ISSUER = "ecosuma-api"
-    private const val AUDIENCE = "ecosuma-client"
+
+    private const val AUDIENCE_MOBILE = "ecosuma-mobile"
+    private const val AUDIENCE_WEB = "ecosuma-web"
+
     private const val EXPIRATION_SECONDS = 3600L
 
     const val REALM = "EcoSuma"
@@ -29,33 +32,76 @@ object JwtService {
         Algorithm.HMAC256(secret)
     }
 
-    // Generar token de autenticacion
+    // Generar token según el rol del usuario
     fun generateToken(userId: Long, role: Role): String {
+
+        require(userId > 0) {
+            "El identificador del usuario debe ser válido"
+        }
 
         val now = Instant.now()
 
+        val audience = when (role) {
+
+            Role.CIUDADANO -> AUDIENCE_MOBILE
+
+            Role.ADMINISTRADOR,
+            Role.ACOPIO -> AUDIENCE_WEB
+        }
+
+        val client = when (role) {
+
+            Role.CIUDADANO -> "MOBILE"
+
+            Role.ADMINISTRADOR,
+            Role.ACOPIO -> "WEB"
+        }
+
         return JWT.create()
             .withIssuer(ISSUER)
-            .withAudience(AUDIENCE)
+            .withAudience(audience)
             .withSubject(userId.toString())
             .withClaim("role", role.name)
+            .withClaim("client", client)
             .withJWTId(UUID.randomUUID().toString())
             .withIssuedAt(Date.from(now))
             .withExpiresAt(
-                Date.from(now.plusSeconds(EXPIRATION_SECONDS))
+                Date.from(
+                    now.plusSeconds(EXPIRATION_SECONDS)
+                )
             )
             .sign(algorithm)
     }
 
-    // Verificar firma, emisor, destinatario y expiracion
-    fun verifier(): JWTVerifier {
+    // Verificador exclusivo para la aplicación móvil
+    fun mobileVerifier(): JWTVerifier {
 
         return JWT.require(algorithm)
             .withIssuer(ISSUER)
-            .withAudience(AUDIENCE)
+            .withAudience(AUDIENCE_MOBILE)
+            .withClaim("client", "MOBILE")
+            .withClaim("role", Role.CIUDADANO.name)
             .withClaimPresence("sub")
-            .withClaimPresence("role")
             .withClaimPresence("exp")
             .build()
+    }
+
+    // Verificador exclusivo para la aplicación web
+    fun webVerifier(): JWTVerifier {
+
+        return JWT.require(algorithm)
+            .withIssuer(ISSUER)
+            .withAudience(AUDIENCE_WEB)
+            .withClaim("client", "WEB")
+            .withClaimPresence("role")
+            .withClaimPresence("sub")
+            .withClaimPresence("exp")
+            .build()
+    }
+
+    // Mantener compatibilidad con las rutas existentes
+    fun verifier(): JWTVerifier {
+
+        return mobileVerifier()
     }
 }

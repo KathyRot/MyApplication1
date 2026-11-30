@@ -8,6 +8,7 @@ import com.ecosuma.models.Role
 import com.ecosuma.models.toAuthDto
 import com.ecosuma.security.JwtService
 import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
@@ -20,99 +21,135 @@ fun Route.authRoutes() {
 
     route("/api/auth") {
 
+        // Inicio de sesión exclusivo para la aplicación móvil
         post("/login") {
 
-            val request = call.receive<AuthLoginRequest>()
-
-            val email = request.email.trim()
-            val password = request.password
-
-            // Validar campos obligatorios
-            if (email.isBlank() || password.isBlank()) {
-
-                call.respond(
-                    HttpStatusCode.BadRequest,
-                    AuthLoginResponse(
-                        success = false,
-                        message = "Escribe tu correo y contraseña"
-                    )
-                )
-
-                return@post
-            }
-
-            // Validar formato del correo
-            val emailRegex = Regex(
-                "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+            procesarInicioSesion(
+                call = call,
+                userRepository = userRepository,
+                rolesPermitidos = setOf(
+                    Role.CIUDADANO
+                ),
+                mensajeAccesoDenegado =
+                    "Esta aplicación está destinada " +
+                            "exclusivamente a ciudadanos. " +
+                            "Por favor, accede mediante la aplicación web."
             )
+        }
 
-            if (email.length > 150 ||
-                !emailRegex.matches(email)
-            ) {
+        // Inicio de sesión exclusivo para Laravel
+        post("/web/login") {
 
-                call.respond(
-                    HttpStatusCode.BadRequest,
-                    AuthLoginResponse(
-                        success = false,
-                        message = "Ingresa un correo válido"
-                    )
-                )
-
-                return@post
-            }
-
-            // Autenticar usuario real de PostgreSQL
-            val user = userRepository.authenticate(
-                email,
-                password
-            )
-
-            if (user == null) {
-
-                call.respond(
-                    HttpStatusCode.Unauthorized,
-                    AuthLoginResponse(
-                        success = false,
-                        message = "Correo o contraseña incorrectos"
-                    )
-                )
-
-                return@post
-            }
-
-            // Permitir exclusivamente ciudadanos
-            if (user.role != Role.CIUDADANO) {
-
-                call.respond(
-                    HttpStatusCode.Forbidden,
-                    AuthLoginResponse(
-                        success = false,
-                        message = "Esta aplicación está destinada " +
-                                "exclusivamente a ciudadanos. " +
-                                "Por favor, accede mediante " +
-                                "la aplicación web."
-                    )
-                )
-
-                return@post
-            }
-
-            // Generar token JWT
-            val token = JwtService.generateToken(
-                userId = user.id,
-                role = user.role
-            )
-
-            // Enviar respuesta al frontend
-            call.respond(
-                HttpStatusCode.OK,
-                AuthLoginResponse(
-                    success = true,
-                    message = "Bienvenido, ${user.nombre}",
-                    token = token,
-                    user = user.toAuthDto()
-                )
+            procesarInicioSesion(
+                call = call,
+                userRepository = userRepository,
+                rolesPermitidos = setOf(
+                    Role.ADMINISTRADOR,
+                    Role.ACOPIO
+                ),
+                mensajeAccesoDenegado =
+                    "El acceso a la aplicación web está " +
+                            "reservado para administradores y " +
+                            "personal de centros de acopio."
             )
         }
     }
+}
+
+// Función compartida para autenticar usuarios
+private suspend fun procesarInicioSesion(
+    call: ApplicationCall,
+    userRepository: PostgresUserRepository,
+    rolesPermitidos: Set<Role>,
+    mensajeAccesoDenegado: String
+) {
+
+    val request = call.receive<AuthLoginRequest>()
+
+    val email = request.email.trim()
+    val password = request.password
+
+    // Validar campos obligatorios
+    if (email.isBlank() || password.isBlank()) {
+
+        call.respond(
+            HttpStatusCode.BadRequest,
+            AuthLoginResponse(
+                success = false,
+                message = "Escribe tu correo y contraseña"
+            )
+        )
+
+        return
+    }
+
+    // Validar formato del correo electrónico
+    val emailRegex = Regex(
+        "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+    )
+
+    if (email.length > 150 ||
+        !emailRegex.matches(email)
+    ) {
+
+        call.respond(
+            HttpStatusCode.BadRequest,
+            AuthLoginResponse(
+                success = false,
+                message = "Ingresa un correo válido"
+            )
+        )
+
+        return
+    }
+
+    // Autenticar usuario mediante PostgreSQL
+    val user = userRepository.authenticate(
+        email,
+        password
+    )
+
+    if (user == null) {
+
+        call.respond(
+            HttpStatusCode.Unauthorized,
+            AuthLoginResponse(
+                success = false,
+                message = "Correo o contraseña incorrectos"
+            )
+        )
+
+        return
+    }
+
+    // Verificar permisos según la aplicación
+    if (user.role !in rolesPermitidos) {
+
+        call.respond(
+            HttpStatusCode.Forbidden,
+            AuthLoginResponse(
+                success = false,
+                message = mensajeAccesoDenegado
+            )
+        )
+
+        return
+    }
+
+    // Generar token JWT
+    val token = JwtService.generateToken(
+        userId = user.id,
+        role = user.role
+    )
+
+    // Devolver los datos del usuario autenticado
+    call.respond(
+        HttpStatusCode.OK,
+        AuthLoginResponse(
+            success = true,
+            message = "Bienvenido, ${user.nombre}",
+            token = token,
+            user = user.toAuthDto()
+        )
+    )
 }

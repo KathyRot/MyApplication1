@@ -26,11 +26,13 @@ fun Application.configureSecurity() {
 
     install(Authentication) {
 
+        // AUTENTICACION DE LA APLICACION MOVIL
+
         jwt("auth-jwt") {
 
             realm = JwtService.REALM
 
-            verifier(JwtService.verifier())
+            verifier(JwtService.mobileVerifier())
 
             validate { credential ->
 
@@ -73,6 +75,67 @@ fun Application.configureSecurity() {
                     AuthMessageResponse(
                         success = false,
                         message = "Sesión inválida o expirada. " +
+                                "Inicia sesión nuevamente."
+                    )
+                )
+            }
+        }
+
+        // AUTENTICACION DE LA APLICACION WEB
+
+        jwt("auth-web-jwt") {
+
+            realm = JwtService.REALM
+
+            verifier(JwtService.webVerifier())
+
+            validate { credential ->
+
+                val userId = credential.payload.subject
+                    ?.toLongOrNull()
+
+                val tokenRole = credential.payload
+                    .getClaim("role")
+                    .asString()
+
+                val rolesPermitidos = setOf(
+                    Role.ADMINISTRADOR.name,
+                    Role.ACOPIO.name
+                )
+
+                if (userId == null ||
+                    userId <= 0 ||
+                    tokenRole !in rolesPermitidos
+                ) {
+
+                    null
+
+                } else {
+
+                    val user = userRepository.findById(userId)
+
+                    if (user != null &&
+                        user.activo &&
+                        user.role.name == tokenRole &&
+                        user.role.name in rolesPermitidos
+                    ) {
+
+                        JWTPrincipal(credential.payload)
+
+                    } else {
+
+                        null
+                    }
+                }
+            }
+
+            challenge { _, _ ->
+
+                call.respond(
+                    HttpStatusCode.Unauthorized,
+                    AuthMessageResponse(
+                        success = false,
+                        message = "Sesión web inválida o expirada. " +
                                 "Inicia sesión nuevamente."
                     )
                 )

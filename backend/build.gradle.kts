@@ -47,3 +47,12 @@ dependencies {
     testImplementation(kotlin("test"))
     testImplementation(ktorLibs.server.testHost)
 }
+
+// Configuracion exclusiva para pruebas automatizadas
+tasks.withType<Test>().configureEach {
+
+    environment(
+        "ECOSUMA_JWT_SECRET",
+        "ecosuma-clave-exclusiva-para-pruebas-locales-2026"
+    )
+}
