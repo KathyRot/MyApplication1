@@ -11,6 +11,7 @@ import com.ecosuma.data.EntregasWebRepository
 import com.ecosuma.data.ErrorEntregaWeb
 import com.ecosuma.data.EstadoEntrega
 import com.ecosuma.data.FiltrosEntregasWeb
+import com.ecosuma.data.RechazarEntregaRequest
 import com.ecosuma.data.MaterialRepository
 import com.ecosuma.data.UsuariosWebRepository
 import com.ecosuma.models.ActualizarCentroRequest
@@ -103,7 +104,7 @@ fun Route.operacionesWebRoutes() {
             }
             get("/beneficios") {
                 call.operacionWeb(Role.ACOPIO) {
-                    respond(beneficios.obtenerBeneficios().filter { it.disponible })
+                    listarBeneficios(beneficios, it, soloDisponibles = true)
                 }
             }
             get("/ciudadanos") {
@@ -136,8 +137,14 @@ fun Route.operacionesWebRoutes() {
             put("/entregas/{id}/rechazar") {
                 call.operacionWeb(Role.ACOPIO) { idTrabajador ->
                     val id = idPositivo(parameters["id"]) ?: entradaInvalida("Falta el ID de la entrega")
-                    val entrega = entregas.rechazar(idTrabajador, id)
-                    if (entrega == null) sinCentroAsignado() else respond(entrega)
+                    val datos = receive<RechazarEntregaRequest>()
+                    respond(entregas.resolver(idTrabajador, id, motivoRequerido(datos.motivo)))
+                }
+            }
+            put("/entregas/{id}/confirmar") {
+                call.operacionWeb(Role.ACOPIO, restriccion = HttpStatusCode.UnprocessableEntity) { idTrabajador ->
+                    val id = idPositivo(parameters["id"]) ?: entradaInvalida("Falta el ID de la entrega")
+                    respond(entregas.resolver(idTrabajador, id))
                 }
             }
         }
@@ -210,7 +217,7 @@ private fun ApplicationCall.filtrosEntregas(administrador: Boolean): FiltrosEntr
     )
 }
 
-private fun fecha(valor: String?): OffsetDateTime? = valor?.let {
+internal fun fecha(valor: String?): OffsetDateTime? = valor?.let {
     try {
         OffsetDateTime.parse(it)
     } catch (_: DateTimeParseException) {
@@ -218,20 +225,21 @@ private fun fecha(valor: String?): OffsetDateTime? = valor?.let {
     }
 }
 
-private fun idPositivo(valor: String?): Long? = valor?.let {
+internal fun idPositivo(valor: String?): Long? = valor?.let {
     it.toLongOrNull()?.takeIf { id -> id > 0 } ?: entradaInvalida("Identificador inválido")
 }
 
 private class EntradaWebInvalida(message: String) : RuntimeException(message)
 
-private fun entradaInvalida(mensaje: String): Nothing = throw EntradaWebInvalida(mensaje)
+internal fun entradaInvalida(mensaje: String): Nothing = throw EntradaWebInvalida(mensaje)
 
-private suspend fun ApplicationCall.errorWeb(status: HttpStatusCode, mensaje: String) {
+internal suspend fun ApplicationCall.errorWeb(status: HttpStatusCode, mensaje: String) {
     respond(status, mapOf("error" to mensaje))
 }
 
-private suspend fun ApplicationCall.operacionWeb(
+internal suspend fun ApplicationCall.operacionWeb(
     rol: Role,
+    restriccion: HttpStatusCode = HttpStatusCode.BadRequest,
     operacion: suspend ApplicationCall.(Long) -> Unit
 ) {
     val idUsuario = usuarioWeb(rol) ?: return
@@ -246,13 +254,23 @@ private suspend fun ApplicationCall.operacionWeb(
             ErrorEntregaWeb.Motivo.CIUDADANO -> errorWeb(HttpStatusCode.NotFound, "Ciudadano activo no encontrado")
             ErrorEntregaWeb.Motivo.MATERIAL -> errorWeb(HttpStatusCode.UnprocessableEntity, "Material no aceptado por el centro")
             ErrorEntregaWeb.Motivo.CANTIDAD -> errorWeb(HttpStatusCode.BadRequest, "Cantidad con precisión no admitida")
-            ErrorEntregaWeb.Motivo.NO_ENCONTRADA -> errorWeb(HttpStatusCode.NotFound, "Entrega no encontrada")
-            ErrorEntregaWeb.Motivo.ESTADO -> errorWeb(HttpStatusCode.Conflict, "La entrega ya no está pendiente")
         }
     } catch (e: SQLException) {
         when (e.sqlState) {
+            "42501" -> errorWeb(HttpStatusCode.Forbidden, "Operación fuera de tu ámbito autorizado")
+            "P0002" -> errorWeb(HttpStatusCode.NotFound, "Recurso no encontrado")
+            "P0501" -> errorWeb(HttpStatusCode.Conflict, "La entrega histórica no tiene tarifa verificable")
+            "55000" -> errorWeb(HttpStatusCode.Conflict, "La entrega ya fue resuelta")
+            "P0601" -> errorWeb(HttpStatusCode.Conflict, "Saldo de EcoPuntos insuficiente")
+            "P0602" -> errorWeb(HttpStatusCode.Conflict, "Existencias insuficientes")
+            "P0603" -> errorWeb(HttpStatusCode.Conflict, "Beneficio inactivo")
+            "P0604" -> errorWeb(HttpStatusCode.Conflict, "La clave de idempotencia corresponde a otro beneficio")
+            "P0605" -> errorWeb(HttpStatusCode.Conflict, "Estado del canje incompatible")
+            "P0606" -> errorWeb(HttpStatusCode.Conflict, "El canje ya venció")
             "23505", "23503" -> errorWeb(HttpStatusCode.Conflict, "La operación entra en conflicto con datos existentes")
-            "22001", "22003", "22008", "23514" -> errorWeb(HttpStatusCode.BadRequest, "Datos fuera de los límites admitidos")
+            "23514" -> errorWeb(restriccion, "La operación no cumple las condiciones requeridas")
+            "22001", "22003", "22008", "22023" ->
+                errorWeb(HttpStatusCode.BadRequest, "Datos o condiciones fuera de los límites admitidos")
             else -> {
                 application.environment.log.error("Operación web de PostgreSQL fallida. SQLSTATE={}", e.sqlState)
                 errorWeb(HttpStatusCode.InternalServerError, "No se pudo completar la operación")

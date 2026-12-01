@@ -103,10 +103,10 @@ internal suspend fun ApplicationCall.usuarioWeb(rol: Role): Long? {
     if (payload != null && id != null && id > 0 && payload.getClaim("role").asString() == rol.name) {
         return id
     }
-    val mensaje = if (rol == Role.ACOPIO) {
-        "Operación exclusiva del personal de acopio"
-    } else {
-        "Operación exclusiva del personal administrador"
+    val mensaje = when (rol) {
+        Role.ACOPIO -> "Operación exclusiva del personal de acopio"
+        Role.ADMINISTRADOR -> "Operación exclusiva del personal administrador"
+        Role.CIUDADANO -> "Operación exclusiva de ciudadanos"
     }
     respond(HttpStatusCode.Forbidden, mapOf("error" to mensaje))
     return null

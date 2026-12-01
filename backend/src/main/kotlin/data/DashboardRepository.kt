@@ -5,14 +5,17 @@ import com.ecosuma.database.DatabaseFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonPrimitive
 
 @Serializable
 data class IndicadoresDashboardDto(
-    val puntosDisponibles: Double,
-    val puntosAcumulados: Double,
+    val puntosDisponibles: JsonPrimitive,
+    val puntosAcumulados: JsonPrimitive,
     val kgReciclados: Double,
     val entregasRealizadas: Long,
-    val beneficiosCanjeados: Long
+    val beneficiosCanjeados: Long,
+    val puntosCanjeados: JsonPrimitive,
+    val puntosDevueltos: JsonPrimitive
 )
 
 @Serializable
@@ -20,7 +23,7 @@ data class ActividadMensualDto(
     val periodo: String,
     val kgReciclados: Double,
     val entregas: Long,
-    val puntos: Double
+    val puntos: JsonPrimitive
 )
 
 @Serializable
@@ -51,26 +54,8 @@ class DashboardRepository {
 
                 val indicadoresSql = """
                     SELECT
-                        (
-                            SELECT COALESCE(SUM(
-                                CASE
-                                    WHEN tipo = 'GANADO'
-                                        THEN puntos
-                                    WHEN tipo = 'CANJEADO'
-                                        THEN -puntos
-                                    ELSE 0
-                                END
-                            ), 0)
-                            FROM public.movimientos_ecopuntos
-                            WHERE id_usuario = ?
-                        ) AS puntos_disponibles,
-
-                        (
-                            SELECT COALESCE(SUM(puntos), 0)
-                            FROM public.movimientos_ecopuntos
-                            WHERE id_usuario = ?
-                              AND tipo = 'GANADO'
-                        ) AS puntos_acumulados,
+                        s.disponibles, s.acumulados, s.canjeados_netos,
+                        s.devueltos, s.beneficios_canjeados,
 
                         (
                             SELECT COALESCE(SUM(r.cantidad), 0)
@@ -87,21 +72,15 @@ class DashboardRepository {
                             FROM public.registros_reciclaje
                             WHERE id_usuario = ?
                               AND estado = 'VALIDADO'
-                        ) AS entregas_realizadas,
-
-                        (
-                            SELECT COUNT(*)
-                            FROM public.canjes
-                            WHERE id_usuario = ?
-                              AND estado = 'CONFIRMADO'
-                        ) AS beneficios_canjeados
+                        ) AS entregas_realizadas
+                    FROM public.consultar_saldo_ecopuntos(?, ?) s
                 """.trimIndent()
 
                 val indicadores = connection
                     .prepareStatement(indicadoresSql)
                     .use { statement ->
 
-                        for (i in 1..5) {
+                        for (i in 1..4) {
                             statement.setLong(i, usuarioId)
                         }
 
@@ -110,15 +89,10 @@ class DashboardRepository {
                             check(rs.next())
 
                             IndicadoresDashboardDto(
-                                puntosDisponibles =
-                                    rs.getBigDecimal(
-                                        "puntos_disponibles"
-                                    ).toDouble(),
-
-                                puntosAcumulados =
-                                    rs.getBigDecimal(
-                                        "puntos_acumulados"
-                                    ).toDouble(),
+                                puntosDisponibles = JsonPrimitive(rs.getBigDecimal("disponibles")),
+                                puntosAcumulados = JsonPrimitive(rs.getBigDecimal("acumulados")),
+                                puntosCanjeados = JsonPrimitive(rs.getBigDecimal("canjeados_netos")),
+                                puntosDevueltos = JsonPrimitive(rs.getBigDecimal("devueltos")),
 
                                 kgReciclados =
                                     rs.getBigDecimal(
@@ -225,10 +199,7 @@ class DashboardRepository {
                                                     "entregas"
                                                 ),
 
-                                            puntos =
-                                                rs.getBigDecimal(
-                                                    "puntos"
-                                                ).toDouble()
+                                            puntos = JsonPrimitive(rs.getBigDecimal("puntos"))
                                         )
                                     )
                                 }

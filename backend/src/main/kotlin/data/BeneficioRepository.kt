@@ -1,22 +1,25 @@
-
 package com.ecosuma.data
 
 import com.ecosuma.database.DatabaseFactory
+import java.math.BigDecimal
+import java.sql.ResultSet
+import java.time.OffsetDateTime
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
-import java.sql.ResultSet
-import java.time.OffsetDateTime
+import kotlinx.serialization.json.JsonPrimitive
 
 @Serializable
 data class BeneficioDto(
     val id: Long,
     val nombre: String,
     val descripcion: String?,
-    val puntosRequeridos: Double,
+    val puntosRequeridos: JsonPrimitive,
     val stock: Int,
     val disponible: Boolean,
-    val fechaRegistro: String
+    val fechaRegistro: String,
+    val activo: Boolean
 )
 
 @Serializable
@@ -24,188 +27,107 @@ data class CanjeCiudadanoDto(
     val id: Long,
     val beneficioId: Long,
     val beneficio: String,
-    val puntosUtilizados: Double,
+    val puntosUtilizados: JsonPrimitive,
     val fechaCanje: String,
-    val estado: String
+    val estado: String,
+    val usuarioId: Long,
+    val fechaVencimiento: String?,
+    val fechaConfirmacion: String?,
+    val fechaCancelacion: String?,
+    val motivoCancelacion: String?,
+    val origenCancelacion: String?
 )
 
 class BeneficioRepository {
+    suspend fun obtenerBeneficios(actor: Long, disponibles: Boolean, despues: Long?, limite: Int) =
+        consultar("SELECT * FROM public.listar_beneficios(?, ?, ?, ?)",
+            listOf(actor, disponibles, despues, limite), ::beneficio)
 
-    private val consultaBase = """
-        SELECT
-            id_beneficio,
-            nombre,
-            descripcion,
-            puntos_requeridos,
-            stock,
-            fecha_registro
-        FROM public.beneficios
-        WHERE activo = TRUE
-    """.trimIndent()
+    suspend fun buscarBeneficio(actor: Long, id: Long) =
+        consultar("SELECT * FROM public.obtener_beneficio(?, ?)", listOf(actor, id), ::beneficio).single()
 
-    // Consultar los beneficios activos
-    suspend fun obtenerBeneficios(): List<BeneficioDto> =
-        withContext(Dispatchers.IO) {
+    suspend fun crear(actor: Long, nombre: String, descripcion: String?, costo: BigDecimal, stock: Int) =
+        consultar("SELECT * FROM public.crear_beneficio(?, ?, ?, ?, ?)",
+            listOf(actor, nombre, descripcion, costo, stock), ::beneficio).single()
 
-            val sql = """
-                $consultaBase
-                ORDER BY
-                    CASE WHEN stock > 0 THEN 0 ELSE 1 END,
-                    puntos_requeridos,
-                    nombre
-            """.trimIndent()
+    suspend fun editar(actor: Long, id: Long, nombre: String, descripcion: String?, costo: BigDecimal, motivo: String) =
+        consultar("SELECT * FROM public.editar_beneficio(?, ?, ?, ?, ?, ?)",
+            listOf(actor, id, nombre, descripcion, costo, motivo), ::beneficio).single()
 
-            DatabaseFactory.getConnection().use { connection ->
+    suspend fun desactivar(actor: Long, id: Long, motivo: String) =
+        consultar("SELECT * FROM public.desactivar_beneficio(?, ?, ?)", listOf(actor, id, motivo), ::beneficio).single()
 
-                connection.prepareStatement(sql).use { statement ->
+    suspend fun ajustarStock(actor: Long, id: Long, variacion: Int, motivo: String) =
+        consultar("SELECT * FROM public.ajustar_stock_beneficio(?, ?, ?, ?)",
+            listOf(actor, id, variacion, motivo), ::beneficio).single()
 
-                    statement.executeQuery().use { rs ->
+    suspend fun solicitar(actor: Long, id: Long, clave: UUID) =
+        consultarCanjes("public.solicitar_canje(?, ?, ?)", listOf(actor, id, clave)).single()
 
-                        buildList {
+    suspend fun confirmar(actor: Long, id: Long) =
+        consultarCanjes("public.confirmar_canje(?, ?)", listOf(actor, id)).single()
 
-                            while (rs.next()) {
+    suspend fun cancelar(actor: Long, id: Long, motivo: String) =
+        consultarCanjes("public.cancelar_canje(?, ?, ?)", listOf(actor, id, motivo)).single()
 
-                                add(convertirBeneficio(rs))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-    // Consultar un beneficio por su identificador
-    suspend fun buscarBeneficio(
-        beneficioId: Long
-    ): BeneficioDto? =
-        withContext(Dispatchers.IO) {
-
-            val sql = """
-                $consultaBase
-                AND id_beneficio = ?
-            """.trimIndent()
-
-            DatabaseFactory.getConnection().use { connection ->
-
-                connection.prepareStatement(sql).use { statement ->
-
-                    statement.setLong(1, beneficioId)
-
-                    statement.executeQuery().use { rs ->
-
-                        if (rs.next()) {
-
-                            convertirBeneficio(rs)
-
-                        } else {
-
-                            null
-                        }
-                    }
-                }
-            }
-        }
-
-    // Consultar el historial personal de canjes
     suspend fun obtenerHistorialCanjes(
-        usuarioId: Long
-    ): List<CanjeCiudadanoDto> =
+        actor: Long, usuario: Long, estado: String?, fecha: OffsetDateTime?, antes: Long?, limite: Int
+    ) = consultarCanjes("public.listar_historial_canjes(?, ?, ?, ?, ?, ?)",
+        listOf(actor, usuario, estado, fecha, antes, limite), "ORDER BY c.fecha_canje DESC, c.id_canje DESC")
+
+    // La 006 no define función de detalle. La consulta reproduce el ámbito del historial.
+    suspend fun buscarCanje(actor: Long, id: Long): CanjeCiudadanoDto? = consultar(
+        """
+        WITH actor AS MATERIALIZED (SELECT public.rol_actor_canje(?) AS rol)
+        SELECT c.*, b.nombre AS beneficio
+        FROM public.canjes c JOIN public.beneficios b USING (id_beneficio)
+        CROSS JOIN actor a
+        WHERE c.id_canje = ? AND (a.rol = 'ADMINISTRADOR' OR (a.rol = 'CIUDADANO' AND c.id_usuario = ?))
+        """.trimIndent(), listOf(actor, id, actor), ::canje
+    ).singleOrNull()
+
+    suspend fun vencidos(): List<Long> = consultar(
+        "SELECT id_canje FROM public.listar_canjes_vencidos(?)", listOf(100)
+    ) { it.getLong("id_canje") }
+
+    suspend fun procesarVencido(id: Long): Boolean = consultar(
+        "SELECT procesado FROM public.procesar_canje_vencido(?)", listOf(id)
+    ) { it.getBoolean("procesado") }.single()
+
+    private suspend fun consultarCanjes(origen: String, parametros: List<Any?>, orden: String = "") =
+        consultar("SELECT c.*, (SELECT b.nombre FROM public.beneficios b WHERE b.id_beneficio = c.id_beneficio) AS beneficio FROM $origen c $orden",
+            parametros, ::canje)
+
+    private suspend fun <T> consultar(sql: String, parametros: List<Any?>, convertir: (ResultSet) -> T): List<T> =
         withContext(Dispatchers.IO) {
-
-            val sql = """
-                SELECT
-                    c.id_canje,
-                    c.id_beneficio,
-                    b.nombre AS beneficio,
-                    c.puntos_utilizados,
-                    c.fecha_canje,
-                    c.estado
-
-                FROM public.canjes c
-
-                INNER JOIN public.beneficios b
-                    ON b.id_beneficio = c.id_beneficio
-
-                WHERE c.id_usuario = ?
-
-                ORDER BY
-                    c.fecha_canje DESC,
-                    c.id_canje DESC
-            """.trimIndent()
-
             DatabaseFactory.getConnection().use { connection ->
-
                 connection.prepareStatement(sql).use { statement ->
-
-                    statement.setLong(1, usuarioId)
-
-                    statement.executeQuery().use { rs ->
-
-                        buildList {
-
-                            while (rs.next()) {
-
-                                add(
-                                    CanjeCiudadanoDto(
-                                        id = rs.getLong(
-                                            "id_canje"
-                                        ),
-
-                                        beneficioId = rs.getLong(
-                                            "id_beneficio"
-                                        ),
-
-                                        beneficio = rs.getString(
-                                            "beneficio"
-                                        ),
-
-                                        puntosUtilizados =
-                                            rs.getBigDecimal(
-                                                "puntos_utilizados"
-                                            ).toDouble(),
-
-                                        fechaCanje = rs.getObject(
-                                            "fecha_canje",
-                                            OffsetDateTime::class.java
-                                        ).toString(),
-
-                                        estado = rs.getString(
-                                            "estado"
-                                        )
-                                    )
-                                )
-                            }
-                        }
+                    parametros.forEachIndexed { index, valor -> statement.setObject(index + 1, valor) }
+                    statement.executeQuery().use { result ->
+                        buildList { while (result.next()) add(convertir(result)) }
                     }
                 }
             }
         }
 
-    private fun convertirBeneficio(
-        rs: ResultSet
-    ): BeneficioDto {
-
+    private fun beneficio(rs: ResultSet): BeneficioDto {
+        val activo = rs.getBoolean("activo")
         val stock = rs.getInt("stock")
-
         return BeneficioDto(
-            id = rs.getLong("id_beneficio"),
-
-            nombre = rs.getString("nombre"),
-
-            descripcion = rs.getString("descripcion"),
-
-            puntosRequeridos =
-                rs.getBigDecimal(
-                    "puntos_requeridos"
-                ).toDouble(),
-
-            stock = stock,
-
-            disponible = stock > 0,
-
-            fechaRegistro = rs.getObject(
-                "fecha_registro",
-                OffsetDateTime::class.java
-            ).toString()
+            rs.getLong("id_beneficio"), rs.getString("nombre"), rs.getString("descripcion"),
+            JsonPrimitive(rs.getBigDecimal("puntos_requeridos")), stock, activo && stock > 0,
+            requireNotNull(rs.fecha("fecha_registro")), activo
         )
     }
+
+    private fun canje(rs: ResultSet) = CanjeCiudadanoDto(
+        rs.getLong("id_canje"), rs.getLong("id_beneficio"), rs.getString("beneficio"),
+        JsonPrimitive(rs.getBigDecimal("puntos_utilizados")), requireNotNull(rs.fecha("fecha_canje")),
+        rs.getString("estado"), rs.getLong("id_usuario"), rs.fecha("fecha_vencimiento"),
+        rs.fecha("fecha_confirmacion"), rs.fecha("fecha_cancelacion"), rs.getString("motivo_cancelacion"),
+        rs.getString("origen_cancelacion")
+    )
+
+    private fun ResultSet.fecha(columna: String): String? =
+        getObject(columna, OffsetDateTime::class.java)?.toString()
 }

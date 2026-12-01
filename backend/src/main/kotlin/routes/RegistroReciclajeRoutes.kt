@@ -3,6 +3,7 @@ package com.ecosuma.routes
 
 import com.ecosuma.data.CiudadanoReciclajeRepository
 import com.ecosuma.models.AuthMessageResponse
+import com.ecosuma.models.Role
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.auth.authenticate
 import io.ktor.server.auth.jwt.JWTPrincipal
@@ -137,15 +138,9 @@ fun Route.registroReciclajeRoutes() {
                     return@get
                 }
 
-                val puntos =
-                    repository.obtenerPuntos(
-                        usuarioAutenticado
-                    )
-
-                call.respond(
-                    HttpStatusCode.OK,
-                    puntos
-                )
+                call.operacionWeb(Role.CIUDADANO) {
+                    respond(repository.obtenerPuntos(usuarioAutenticado))
+                }
             }
 
             // Consultar una entrega personal

@@ -5,6 +5,7 @@ import com.ecosuma.database.DatabaseFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonPrimitive
 import java.sql.ResultSet
 import java.time.OffsetDateTime
 
@@ -16,9 +17,9 @@ data class EntregaCiudadanoDto(
     val materialId: Long,
     val material: String,
     val centroAcopio: String,
-    val cantidad: Double,
+    val cantidad: JsonPrimitive,
     val unidadMedida: String,
-    val puntosObtenidos: Double,
+    val puntosObtenidos: JsonPrimitive,
     val fecha: String,
     val estado: String
 )
@@ -26,9 +27,10 @@ data class EntregaCiudadanoDto(
 @Serializable
 data class EcoPuntosCiudadanoDto(
     val usuarioId: Long,
-    val puntosDisponibles: Double,
-    val puntosAcumulados: Double,
-    val puntosCanjeados: Double
+    val puntosDisponibles: JsonPrimitive,
+    val puntosAcumulados: JsonPrimitive,
+    val puntosCanjeados: JsonPrimitive,
+    val puntosDevueltos: JsonPrimitive
 )
 
 class CiudadanoReciclajeRepository {
@@ -123,25 +125,8 @@ class CiudadanoReciclajeRepository {
         withContext(Dispatchers.IO) {
 
             val sql = """
-                SELECT
-                    COALESCE(SUM(
-                        CASE
-                            WHEN tipo = 'GANADO'
-                            THEN puntos
-                            ELSE 0
-                        END
-                    ), 0) AS acumulados,
-
-                    COALESCE(SUM(
-                        CASE
-                            WHEN tipo = 'CANJEADO'
-                            THEN puntos
-                            ELSE 0
-                        END
-                    ), 0) AS canjeados
-
-                FROM public.movimientos_ecopuntos
-                WHERE id_usuario = ?
+                SELECT acumulados, disponibles, canjeados_netos, devueltos
+                FROM public.consultar_saldo_ecopuntos(?, ?)
             """.trimIndent()
 
             DatabaseFactory.getConnection().use { connection ->
@@ -149,6 +134,7 @@ class CiudadanoReciclajeRepository {
                 connection.prepareStatement(sql).use { statement ->
 
                     statement.setLong(1, usuarioId)
+                    statement.setLong(2, usuarioId)
 
                     statement.executeQuery().use { rs ->
 
@@ -156,21 +142,12 @@ class CiudadanoReciclajeRepository {
                             "No se pudo consultar el saldo"
                         }
 
-                        val acumulados =
-                            rs.getBigDecimal("acumulados")
-
-                        val canjeados =
-                            rs.getBigDecimal("canjeados")
-
                         EcoPuntosCiudadanoDto(
                             usuarioId = usuarioId,
-                            puntosDisponibles =
-                                acumulados.subtract(canjeados)
-                                    .toDouble(),
-                            puntosAcumulados =
-                                acumulados.toDouble(),
-                            puntosCanjeados =
-                                canjeados.toDouble()
+                            puntosDisponibles = JsonPrimitive(rs.getBigDecimal("disponibles")),
+                            puntosAcumulados = JsonPrimitive(rs.getBigDecimal("acumulados")),
+                            puntosCanjeados = JsonPrimitive(rs.getBigDecimal("canjeados_netos")),
+                            puntosDevueltos = JsonPrimitive(rs.getBigDecimal("devueltos"))
                         )
                     }
                 }
@@ -188,10 +165,10 @@ class CiudadanoReciclajeRepository {
             materialId = rs.getLong("id_material"),
             material = rs.getString("material"),
             centroAcopio = rs.getString("centro"),
-            cantidad = rs.getBigDecimal("cantidad").toDouble(),
+            cantidad = JsonPrimitive(rs.getBigDecimal("cantidad")),
             unidadMedida = rs.getString("unidad_medida"),
             puntosObtenidos =
-                rs.getBigDecimal("puntos_obtenidos").toDouble(),
+                JsonPrimitive(rs.getBigDecimal("puntos_obtenidos")),
             fecha = rs.getObject(
                 "fecha_registro",
                 OffsetDateTime::class.java

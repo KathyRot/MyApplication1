@@ -2,6 +2,7 @@
 package com.ecosuma
 
 import com.ecosuma.database.DatabaseFactory
+import com.ecosuma.data.programarVencimientoCanjes
 import com.ecosuma.email.RecoveryEmailQueue
 import com.ecosuma.routes.authRoutes
 import com.ecosuma.routes.materialRoutes
@@ -44,6 +45,7 @@ fun Application.configureRouting() {
         }
 
         JwtService.verifier()
+        programarVencimientoCanjes()
     }
 
     // CREAR COLA DE RECUPERACION

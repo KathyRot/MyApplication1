@@ -22,7 +22,10 @@ data class EntregaWebDto(
     val cantidad: JsonPrimitive,
     val puntosObtenidos: JsonPrimitive,
     val fechaRegistro: String,
-    val estado: String
+    val estado: String,
+    val puntosPorUnidadRegistro: JsonPrimitive?,
+    val fechaResolucion: String?,
+    val motivoRechazo: String?
 )
 
 @Serializable
@@ -31,6 +34,9 @@ data class CrearEntregaWebRequest(
     val idMaterial: Long,
     val cantidad: JsonPrimitive
 )
+
+@Serializable
+data class RechazarEntregaRequest(val motivo: String)
 
 data class FiltrosEntregasWeb(
     val idCentro: Long?,
@@ -42,12 +48,15 @@ data class FiltrosEntregasWeb(
 )
 
 internal class ErrorEntregaWeb(val motivo: Motivo) : RuntimeException() {
-    enum class Motivo { CIUDADANO, MATERIAL, CANTIDAD, NO_ENCONTRADA, ESTADO }
+    enum class Motivo { CIUDADANO, MATERIAL, CANTIDAD }
 }
 
 class EntregasWebRepository {
     private val centros = CentroMaterialRepository()
-    private val columnas = "id_registro, id_usuario, id_material, id_centro, cantidad, puntos_obtenidos, fecha_registro, estado"
+    private val columnas = """
+        id_registro, id_usuario, id_material, id_centro, cantidad, puntos_obtenidos, fecha_registro, estado,
+        puntos_por_unidad_registro, fecha_resolucion, motivo_rechazo
+    """.trimIndent()
 
     suspend fun consultar(filtros: FiltrosEntregasWeb, idTrabajador: Long?): List<EntregaWebDto>? =
         if (idTrabajador == null) {
@@ -116,15 +125,12 @@ class EntregasWebRepository {
         }
 
         val sql = """
-            INSERT INTO public.registros_reciclaje
-                (id_usuario, id_material, id_centro, cantidad, puntos_obtenidos, estado)
-            VALUES (?, ?, ?, ?, 0, 'PENDIENTE')
-            RETURNING $columnas
+            SELECT $columnas FROM public.registrar_entrega_reciclaje(?, ?, ?, ?)
         """.trimIndent()
         connection.prepareStatement(sql).use { statement ->
             statement.setLong(1, datos.idCiudadano)
-            statement.setLong(2, datos.idMaterial)
-            statement.setLong(3, centro.id)
+            statement.setLong(2, centro.id)
+            statement.setLong(3, datos.idMaterial)
             statement.setBigDecimal(4, cantidad)
             statement.executeQuery().use { result ->
                 check(result.next())
@@ -136,34 +142,20 @@ class EntregasWebRepository {
         }
     }
 
-    suspend fun rechazar(idTrabajador: Long, idEntrega: Long): EntregaWebDto? =
-        centros.conCentroAsignado(idTrabajador) { connection, centro ->
-            val bloquear = """
-                SELECT estado FROM public.registros_reciclaje
-                WHERE id_registro = ? AND id_centro = ? FOR UPDATE
-            """.trimIndent()
-            connection.prepareStatement(bloquear).use { statement ->
-                statement.setLong(1, idEntrega)
-                statement.setLong(2, centro.id)
-                statement.executeQuery().use { result ->
-                    if (!result.next()) throw ErrorEntregaWeb(ErrorEntregaWeb.Motivo.NO_ENCONTRADA)
-                    if (result.getString("estado") != EstadoEntrega.PENDIENTE.name) {
-                        throw ErrorEntregaWeb(ErrorEntregaWeb.Motivo.ESTADO)
+    suspend fun resolver(idTrabajador: Long, idEntrega: Long, motivo: String? = null): EntregaWebDto =
+        withContext(Dispatchers.IO) {
+            // La función bloquea primero la entrega y verifica la asignación del actor.
+            val funcion = if (motivo == null) "validar_entrega_reciclaje(?, ?)"
+                else "rechazar_entrega_reciclaje(?, ?, ?)"
+            DatabaseFactory.getConnection().use { connection ->
+                connection.prepareStatement("SELECT $columnas FROM public.$funcion").use { statement ->
+                    statement.setLong(1, idEntrega)
+                    statement.setLong(2, idTrabajador)
+                    if (motivo != null) statement.setString(3, motivo)
+                    statement.executeQuery().use { result ->
+                        check(result.next())
+                        convertir(result)
                     }
-                }
-            }
-
-            val sql = """
-                UPDATE public.registros_reciclaje SET estado = 'RECHAZADO', puntos_obtenidos = 0
-                WHERE id_registro = ? AND id_centro = ? AND estado = 'PENDIENTE'
-                RETURNING $columnas
-            """.trimIndent()
-            connection.prepareStatement(sql).use { statement ->
-                statement.setLong(1, idEntrega)
-                statement.setLong(2, centro.id)
-                statement.executeQuery().use { result ->
-                    check(result.next())
-                    convertir(result)
                 }
             }
         }
@@ -176,6 +168,9 @@ class EntregasWebRepository {
         cantidad = JsonPrimitive(result.getBigDecimal("cantidad")),
         puntosObtenidos = JsonPrimitive(result.getBigDecimal("puntos_obtenidos")),
         fechaRegistro = result.getObject("fecha_registro", OffsetDateTime::class.java).toString(),
-        estado = result.getString("estado")
+        estado = result.getString("estado"),
+        puntosPorUnidadRegistro = result.getBigDecimal("puntos_por_unidad_registro")?.let(::JsonPrimitive),
+        fechaResolucion = result.getObject("fecha_resolucion", OffsetDateTime::class.java)?.toString(),
+        motivoRechazo = result.getString("motivo_rechazo")
     )
 }
