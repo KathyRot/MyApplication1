@@ -7,6 +7,7 @@ import com.ecosuma.routes.authRoutes
 import com.ecosuma.routes.materialRoutes
 import com.ecosuma.routes.centroAcopioRoutes
 import com.ecosuma.routes.miCentroRoutes
+import com.ecosuma.routes.operacionesWebRoutes
 import com.ecosuma.routes.registroReciclajeRoutes
 import com.ecosuma.routes.perfilRoutes
 import com.ecosuma.routes.dashboardRoutes
@@ -73,6 +74,7 @@ fun Application.configureRouting() {
 
             authRoutes()
             miCentroRoutes()
+            operacionesWebRoutes()
             registroReciclajeRoutes()
             perfilRoutes()
             dashboardRoutes()

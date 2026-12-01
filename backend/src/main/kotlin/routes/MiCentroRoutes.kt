@@ -33,13 +33,7 @@ fun Route.miCentroRoutes() {
             put {
                 val idUsuario = call.trabajadorAcopio() ?: return@put
                 val datos = call.receive<ActualizarCentroRequest>()
-                val latitud = datos.latitud
-                val longitud = datos.longitud
-                if (datos.nombre.isBlank() || datos.direccion.isBlank() ||
-                    (latitud == null) != (longitud == null) ||
-                    (latitud != null && latitud !in -90.0..90.0) ||
-                    (longitud != null && longitud !in -180.0..180.0)
-                ) {
+                if (!datos.validos()) {
                     call.respond(HttpStatusCode.BadRequest, mapOf("error" to "Datos del centro inválidos"))
                     return@put
                 }
@@ -94,16 +88,30 @@ fun Route.miCentroRoutes() {
     }
 }
 
-private suspend fun ApplicationCall.trabajadorAcopio(): Long? {
+internal fun ActualizarCentroRequest.validos(): Boolean =
+    nombre.isNotBlank() && direccion.isNotBlank() &&
+        ((latitud == null) == (longitud == null)) &&
+        (latitud == null || latitud in -90.0..90.0) &&
+        (longitud == null || longitud in -180.0..180.0)
+
+private suspend fun ApplicationCall.trabajadorAcopio(): Long? =
+    usuarioWeb(Role.ACOPIO)
+
+internal suspend fun ApplicationCall.usuarioWeb(rol: Role): Long? {
     val payload = principal<JWTPrincipal>()?.payload
     val id = payload?.subject?.toLongOrNull()
-    if (payload != null && id != null && id > 0 && payload.getClaim("role").asString() == Role.ACOPIO.name) {
+    if (payload != null && id != null && id > 0 && payload.getClaim("role").asString() == rol.name) {
         return id
     }
-    respond(HttpStatusCode.Forbidden, mapOf("error" to "Operación exclusiva del personal de acopio"))
+    val mensaje = if (rol == Role.ACOPIO) {
+        "Operación exclusiva del personal de acopio"
+    } else {
+        "Operación exclusiva del personal administrador"
+    }
+    respond(HttpStatusCode.Forbidden, mapOf("error" to mensaje))
     return null
 }
 
-private suspend fun ApplicationCall.sinCentroAsignado() {
+internal suspend fun ApplicationCall.sinCentroAsignado() {
     respond(HttpStatusCode.Forbidden, mapOf("error" to "No tienes un centro de acopio activo asignado"))
 }

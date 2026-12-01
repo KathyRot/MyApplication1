@@ -161,7 +161,7 @@ class CentroMaterialRepository {
         materialActivo = result.getBoolean("material_activo")
     )
 
-    private suspend fun <T> conCentroAsignado(
+    internal suspend fun <T> conCentroAsignado(
         idUsuario: Long,
         editarCentro: Boolean = false,
         operacion: (Connection, CentroAcopio) -> T
