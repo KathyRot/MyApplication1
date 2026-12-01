@@ -79,6 +79,12 @@ fun LoginScreen(
                 color = MaterialTheme.colorScheme.primary
             )
             Text(
+                text = "Prueba SSH despliegue de Kathy",
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Text(
                 text = "Recicla, suma puntos y obtén beneficios para tu comunidad.",
                 style = MaterialTheme.typography.bodyLarge
             )
