@@ -35,6 +35,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ecosuma.app.composeApp.components.DemoCredentialsCard
@@ -143,6 +144,15 @@ fun LoginScreen(
                     Text("Comenzar a reciclar")
                 }
             }
+
+            // Firma de Brenda - Practica de despliegue
+            Text(
+                text = "Brenda",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center
+            )
 
             Spacer(Modifier.height(8.dp))
             DemoCredentialsCard()
