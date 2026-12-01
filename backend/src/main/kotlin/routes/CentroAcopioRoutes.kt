@@ -1,6 +1,7 @@
 package com.ecosuma.routes
 
 import com.ecosuma.data.CentroAcopioRepository
+import com.ecosuma.data.CentroMaterialRepository
 import com.ecosuma.models.CentroCercanoResponse
 import com.ecosuma.utils.GeoUtils
 import io.ktor.http.HttpStatusCode
@@ -13,6 +14,7 @@ import kotlin.math.round
 fun Route.centroAcopioRoutes() {
 
     val repository = CentroAcopioRepository()
+    val centroMateriales = CentroMaterialRepository()
 
     route("/api/centros-acopio") {
 
@@ -92,7 +94,7 @@ fun Route.centroAcopioRoutes() {
         // Consultar un centro de acopio por ID
         get("/{id}") {
 
-            val id = call.parameters["id"]?.toIntOrNull()
+            val id = call.parameters["id"]?.toLongOrNull()
 
             if (id == null) {
                 call.respond(
@@ -113,6 +115,20 @@ fun Route.centroAcopioRoutes() {
             }
 
             call.respond(HttpStatusCode.OK, centro)
+        }
+
+        get("/{id}/materiales") {
+            val id = call.parameters["id"]?.toLongOrNull()
+            if (id == null || id <= 0) {
+                call.respond(HttpStatusCode.BadRequest, mapOf("error" to "ID de centro inválido"))
+                return@get
+            }
+            val materiales = centroMateriales.materialesPublicos(id)
+            if (materiales == null) {
+                call.respond(HttpStatusCode.NotFound, mapOf("error" to "Centro de acopio no encontrado"))
+                return@get
+            }
+            call.respond(materiales)
         }
     }
 }

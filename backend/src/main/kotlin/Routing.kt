@@ -6,6 +6,7 @@ import com.ecosuma.email.RecoveryEmailQueue
 import com.ecosuma.routes.authRoutes
 import com.ecosuma.routes.materialRoutes
 import com.ecosuma.routes.centroAcopioRoutes
+import com.ecosuma.routes.miCentroRoutes
 import com.ecosuma.routes.registroReciclajeRoutes
 import com.ecosuma.routes.perfilRoutes
 import com.ecosuma.routes.dashboardRoutes
@@ -71,6 +72,7 @@ fun Application.configureRouting() {
         if (postgresEnabled) {
 
             authRoutes()
+            miCentroRoutes()
             registroReciclajeRoutes()
             perfilRoutes()
             dashboardRoutes()

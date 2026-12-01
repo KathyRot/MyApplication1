@@ -1,6 +1,7 @@
 package com.ecosuma.routes
 
 import com.ecosuma.data.MaterialRepository
+import com.ecosuma.data.CentroMaterialRepository
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
@@ -10,6 +11,7 @@ import io.ktor.server.routing.route
 fun Route.materialRoutes() {
 
     val repository = MaterialRepository()
+    val centroMateriales = CentroMaterialRepository()
 
     route("/api/materiales") {
 
@@ -45,6 +47,20 @@ fun Route.materialRoutes() {
             }
 
             call.respond(HttpStatusCode.OK, material)
+        }
+
+        get("/{id}/centros-acopio") {
+            val id = call.parameters["id"]?.toLongOrNull()
+            if (id == null || id <= 0) {
+                call.respond(HttpStatusCode.BadRequest, mapOf("error" to "ID de material inválido"))
+                return@get
+            }
+            val centros = centroMateriales.centrosPublicos(id)
+            if (centros == null) {
+                call.respond(HttpStatusCode.NotFound, mapOf("error" to "Material no encontrado"))
+                return@get
+            }
+            call.respond(centros)
         }
     }
 }

@@ -4,7 +4,7 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 data class CentroAcopio(
-    val id: Int,
+    val id: Long,
     val nombre: String,
     val direccion: String,
     val latitud: Double? = null,

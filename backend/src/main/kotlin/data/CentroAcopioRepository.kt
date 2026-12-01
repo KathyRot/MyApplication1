@@ -7,9 +7,9 @@ import java.sql.ResultSet
 class CentroAcopioRepository {
 
     // Convertir los datos de PostgreSQL al modelo Kotlin
-    private fun convertirCentro(resultado: ResultSet): CentroAcopio {
+    internal fun convertirCentro(resultado: ResultSet): CentroAcopio {
         return CentroAcopio(
-            id = resultado.getInt("id_centro"),
+            id = resultado.getLong("id_centro"),
             nombre = resultado.getString("nombre"),
             direccion = resultado.getString("direccion"),
             latitud = resultado.getObject("latitud")?.let {
@@ -52,7 +52,7 @@ class CentroAcopioRepository {
     }
 
     // Buscar un centro activo por ID
-    fun buscarPorId(id: Int): CentroAcopio? {
+    fun buscarPorId(id: Long): CentroAcopio? {
 
         val sql = """
             SELECT id_centro, nombre, direccion,
@@ -65,7 +65,7 @@ class CentroAcopioRepository {
 
         DatabaseFactory.getConnection().use { connection ->
             connection.prepareStatement(sql).use { statement ->
-                statement.setInt(1, id)
+                statement.setLong(1, id)
 
                 statement.executeQuery().use { resultado ->
                     if (resultado.next()) {
