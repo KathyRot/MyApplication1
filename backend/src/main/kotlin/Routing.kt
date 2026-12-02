@@ -7,6 +7,7 @@ import com.ecosuma.data.programarRecordatoriosCampanas
 import com.ecosuma.routes.programasAmbientalesRoutes
 import com.ecosuma.email.RecoveryEmailQueue
 import com.ecosuma.routes.authRoutes
+import com.ecosuma.routes.donacionRoutes
 import com.ecosuma.routes.materialRoutes
 import com.ecosuma.routes.centroAcopioRoutes
 import com.ecosuma.routes.miCentroRoutes
@@ -31,6 +32,10 @@ fun Application.configureRouting() {
     val postgresEnabled =
         System.getenv("ECOSUMA_DB_ENABLED") == "true"
 
+    val donacionesEnabled = System.getenv("ECOSUMA_DONACIONES_ENABLED") == "true"
+    check(!donacionesEnabled || (postgresEnabled && notificacionesHabilitadas())) {
+        "Donaciones requiere PostgreSQL y la integración de notificaciones 007"
+    }
     val programasEnabled = System.getenv("ECOSUMA_PROGRAMAS_ENABLED") == "true"
     check(!programasEnabled || (postgresEnabled && notificacionesHabilitadas())) {
         "Los programas ambientales requieren PostgreSQL y la integración de notificaciones 007"
@@ -89,6 +94,7 @@ fun Application.configureRouting() {
             authRoutes()
             if (notificacionesHabilitadas()) notificationRoutes()
             if (programasEnabled) programasAmbientalesRoutes()
+            if (donacionesEnabled) donacionRoutes()
             miCentroRoutes()
             operacionesWebRoutes()
             registroReciclajeRoutes()

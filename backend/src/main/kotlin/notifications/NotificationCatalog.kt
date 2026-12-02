@@ -175,6 +175,20 @@ enum class TipoNotificacion(
         "ecosuma_seguridad"
     ),
 
+    DONACION_CONFIRMADA(
+        "Donación confirmada",
+        "Tu donación física fue confirmada.",
+        "donaciones",
+        "ecosuma_general"
+    ),
+
+    DONACION_RECHAZADA(
+        "Donación rechazada",
+        "Tu donación física fue rechazada. Consulta el motivo en el detalle.",
+        "donaciones",
+        "ecosuma_general"
+    ),
+
     // INFORMACIÓN GENERAL
 
     AVISO_IMPORTANTE(
