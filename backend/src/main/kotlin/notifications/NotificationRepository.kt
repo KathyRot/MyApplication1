@@ -132,6 +132,14 @@ internal suspend fun <T> conexion007(
     }
 }
 
+internal fun Connection.verificarSesion007(sesion: SesionNotificaciones, rol: Role) {
+    val vigente = consultar007("""
+        SELECT version_token FROM public.usuarios
+        WHERE id_usuario = ? AND activo AND rol = ? FOR SHARE
+        """.trimIndent(), sesion.usuario, rol.name) { it.getLong(1) }.singleOrNull()
+    if (vigente != sesion.version) throw SQLException("Sesión obsoleta", "P0701")
+}
+
 internal class NotificationRepository(
     private val conectar: () -> Connection = DatabaseFactory::getConnection
 ) {
@@ -196,11 +204,7 @@ internal class NotificationRepository(
     ): T =
         conexion007(conectar) { c ->
             c.transaccion007 {
-                val vigente = c.consultar007("""
-                    SELECT version_token FROM public.usuarios
-                    WHERE id_usuario = ? AND activo AND rol = ? FOR SHARE
-                    """.trimIndent(), sesion.usuario, rol.name) { it.getLong(1) }.singleOrNull()
-                if (vigente != sesion.version) throw SQLException("Sesión obsoleta", "P0701")
+                c.verificarSesion007(sesion, rol)
                 operacion(c)
             }
         }

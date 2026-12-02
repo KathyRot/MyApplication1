@@ -3,6 +3,8 @@ package com.ecosuma
 
 import com.ecosuma.database.DatabaseFactory
 import com.ecosuma.data.programarVencimientoCanjes
+import com.ecosuma.data.programarRecordatoriosCampanas
+import com.ecosuma.routes.programasAmbientalesRoutes
 import com.ecosuma.email.RecoveryEmailQueue
 import com.ecosuma.routes.authRoutes
 import com.ecosuma.routes.materialRoutes
@@ -29,6 +31,11 @@ fun Application.configureRouting() {
     val postgresEnabled =
         System.getenv("ECOSUMA_DB_ENABLED") == "true"
 
+    val programasEnabled = System.getenv("ECOSUMA_PROGRAMAS_ENABLED") == "true"
+    check(!programasEnabled || (postgresEnabled && notificacionesHabilitadas())) {
+        "Los programas ambientales requieren PostgreSQL y la integración de notificaciones 007"
+    }
+
     if (postgresEnabled) {
 
         DatabaseFactory.init()
@@ -50,6 +57,7 @@ fun Application.configureRouting() {
         JwtService.verifier()
         programarVencimientoCanjes()
         if (notificacionesHabilitadas()) programarNotificaciones()
+        if (programasEnabled) programarRecordatoriosCampanas()
     }
 
     // CREAR COLA DE RECUPERACION
@@ -80,6 +88,7 @@ fun Application.configureRouting() {
 
             authRoutes()
             if (notificacionesHabilitadas()) notificationRoutes()
+            if (programasEnabled) programasAmbientalesRoutes()
             miCentroRoutes()
             operacionesWebRoutes()
             registroReciclajeRoutes()

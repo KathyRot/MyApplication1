@@ -149,7 +149,7 @@ internal fun Route.notificationRoutes(repo: NotificationRepository = Notificatio
     }
 }
 
-private suspend fun ApplicationCall.operacion007(
+internal suspend fun ApplicationCall.operacion007(
     rol: Role = Role.CIUDADANO, bloque: suspend (SesionNotificaciones) -> Unit
 ) {
     response.headers.append(HttpHeaders.CacheControl, "no-store")
@@ -173,20 +173,31 @@ internal suspend fun ApplicationCall.responderErrores007(bloque: suspend () -> U
     } catch (_: Solicitud007Invalida) {
         error007(HttpStatusCode.BadRequest)
     } catch (e: SQLException) {
+        val mensajePrograma = when (e.sqlState) {
+            "P0801", "P0901" -> "El estado actual no permite la operación"
+            "P0802", "P0902" -> "La revisión cambió. Consulta el recurso nuevamente"
+            "P0803", "P0903" -> "Faltan datos para publicar"
+            "P0804", "P0904" -> "El vínculo o la vigencia del anuncio es incompatible"
+            "P0805", "P0905" -> "La clave de alta ya se usó con otros datos"
+            "P0906" -> "Se requiere un centro de acopio elegible"
+            else -> null
+        }
         error007(when (e.sqlState) {
             "22023", "23502", "23514", "22001" -> HttpStatusCode.BadRequest
             "P0701" -> HttpStatusCode.Unauthorized
             "42501" -> HttpStatusCode.Forbidden
             "P0002" -> HttpStatusCode.NotFound
-            "P0702", "P0705", "P0707" -> HttpStatusCode.Conflict
+            "P0702", "P0705", "P0707", "P0801", "P0802", "P0804", "P0805",
+            "P0901", "P0902", "P0904", "P0905", "23505" -> HttpStatusCode.Conflict
+            "P0803", "P0903", "P0906", "23503" -> HttpStatusCode.UnprocessableEntity
             "55P03", "40P01", "40001" -> HttpStatusCode.ServiceUnavailable
             else -> throw e
-        })
+        }, mensajePrograma)
     }
 }
 
-private suspend fun ApplicationCall.error007(estado: HttpStatusCode) {
-    val mensaje = when (estado) {
+private suspend fun ApplicationCall.error007(estado: HttpStatusCode, detalle: String? = null) {
+    val mensaje = detalle ?: when (estado) {
         HttpStatusCode.BadRequest -> "Solicitud inválida"
         HttpStatusCode.Unauthorized -> "Sesión inválida o expirada"
         HttpStatusCode.Forbidden -> "Acceso denegado"
@@ -197,7 +208,7 @@ private suspend fun ApplicationCall.error007(estado: HttpStatusCode) {
     respond(estado, AuthMessageResponse(false, mensaje))
 }
 
-private fun ApplicationCall.filtro007(name: String): String? =
+internal fun ApplicationCall.filtro007(name: String): String? =
     request.queryParameters.getAll(name)?.let {
         validar007(it.size == 1)
         it.single()
@@ -206,18 +217,18 @@ private fun ApplicationCall.filtro007(name: String): String? =
 private fun ApplicationCall.bandera007(name: String) =
     filtro007(name)?.let { it.toBooleanStrictOrNull() ?: throw Solicitud007Invalida() } ?: false
 
-private fun ApplicationCall.limite007() =
+internal fun ApplicationCall.limite007() =
     filtro007("limite")?.let { it.toIntOrNull()?.takeIf { valor -> valor in 1..100 } ?: throw Solicitud007Invalida() } ?: 20
 
-private fun positivo007(valor: String?): Long =
+internal fun positivo007(valor: String?): Long =
     valor?.toLongOrNull()?.takeIf { it > 0 } ?: throw Solicitud007Invalida()
 
-private fun ApplicationCall.id007() = positivo007(parameters["id"])
+internal fun ApplicationCall.id007() = positivo007(parameters["id"])
 private fun ApplicationCall.cursorId007() = filtro007("antesDeId")?.let(::positivo007)
 
-private fun ApplicationCall.fecha007(name: String) = filtro007(name)?.let(::parsearFecha007)
+internal fun ApplicationCall.fecha007(name: String) = filtro007(name)?.let(::parsearFecha007)
 
-private fun parsearFecha007(valor: String): OffsetDateTime {
+internal fun parsearFecha007(valor: String): OffsetDateTime {
     val fecha = try { OffsetDateTime.parse(valor) } catch (_: DateTimeParseException) { throw Solicitud007Invalida() }
     validar007(fecha.year in 1..9999)
     return fecha
