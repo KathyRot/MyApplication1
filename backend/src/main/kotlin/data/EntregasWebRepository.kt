@@ -1,6 +1,9 @@
 package com.ecosuma.data
 
 import com.ecosuma.database.DatabaseFactory
+import com.ecosuma.notifications.TipoNotificacion
+import com.ecosuma.notifications.notificarEvento007
+import com.ecosuma.notifications.transaccion007
 import java.math.BigDecimal
 import java.sql.Connection
 import java.sql.ResultSet
@@ -25,7 +28,8 @@ data class EntregaWebDto(
     val estado: String,
     val puntosPorUnidadRegistro: JsonPrimitive?,
     val fechaResolucion: String?,
-    val motivoRechazo: String?
+    val motivoRechazo: String?,
+    val coloniaRegistro: String? = null
 )
 
 @Serializable
@@ -51,7 +55,9 @@ internal class ErrorEntregaWeb(val motivo: Motivo) : RuntimeException() {
     enum class Motivo { CIUDADANO, MATERIAL, CANTIDAD }
 }
 
-class EntregasWebRepository {
+class EntregasWebRepository(
+    private val conectar: () -> Connection = DatabaseFactory::getConnection
+) {
     private val centros = CentroMaterialRepository()
     private val columnas = """
         id_registro, id_usuario, id_material, id_centro, cantidad, puntos_obtenidos, fecha_registro, estado,
@@ -61,7 +67,7 @@ class EntregasWebRepository {
     suspend fun consultar(filtros: FiltrosEntregasWeb, idTrabajador: Long?): List<EntregaWebDto>? =
         if (idTrabajador == null) {
             withContext(Dispatchers.IO) {
-                DatabaseFactory.getConnection().use { consultar(it, filtros) }
+                conectar().use { consultar(it, filtros, incluirColonia = true) }
             }
         } else {
             centros.conCentroAsignado(idTrabajador) { connection, centro ->
@@ -69,9 +75,13 @@ class EntregasWebRepository {
             }
         }
 
-    private fun consultar(connection: Connection, filtros: FiltrosEntregasWeb): List<EntregaWebDto> {
+    private fun consultar(
+        connection: Connection, filtros: FiltrosEntregasWeb, incluirColonia: Boolean = false
+    ): List<EntregaWebDto> {
+        // Si aún no se aplicó la 005b, la clave ausente también da NULL.
+        val colonia = if (incluirColonia) ", to_jsonb(r)->>'colonia_registro' AS colonia_registro" else ""
         val sql = """
-            SELECT $columnas FROM public.registros_reciclaje
+            SELECT $columnas$colonia FROM public.registros_reciclaje r
             WHERE (CAST(? AS bigint) IS NULL OR id_centro = ?)
               AND (CAST(? AS bigint) IS NULL OR id_usuario = ?)
               AND (CAST(? AS text) IS NULL OR estado::text = ?)
@@ -89,7 +99,7 @@ class EntregasWebRepository {
                 statement.setObject(index * 2 + 2, valor)
             }
             statement.executeQuery().use { result ->
-                buildList { while (result.next()) add(convertir(result)) }
+                buildList { while (result.next()) add(convertir(result, incluirColonia)) }
             }
         }
     }
@@ -139,7 +149,7 @@ class EntregasWebRepository {
                 }
                 convertir(result)
             }
-        }
+        }.also { notificarEntrega(connection, it, TipoNotificacion.RECICLAJE_RECIBIDO, it.fechaRegistro) }
     }
 
     suspend fun resolver(idTrabajador: Long, idEntrega: Long, motivo: String? = null): EntregaWebDto =
@@ -147,20 +157,36 @@ class EntregasWebRepository {
             // La función bloquea primero la entrega y verifica la asignación del actor.
             val funcion = if (motivo == null) "validar_entrega_reciclaje(?, ?)"
                 else "rechazar_entrega_reciclaje(?, ?, ?)"
-            DatabaseFactory.getConnection().use { connection ->
-                connection.prepareStatement("SELECT $columnas FROM public.$funcion").use { statement ->
-                    statement.setLong(1, idEntrega)
-                    statement.setLong(2, idTrabajador)
-                    if (motivo != null) statement.setString(3, motivo)
-                    statement.executeQuery().use { result ->
-                        check(result.next())
-                        convertir(result)
+            conectar().use { connection ->
+                connection.transaccion007 {
+                    connection.prepareStatement("SELECT $columnas FROM public.$funcion").use { statement ->
+                        statement.setLong(1, idEntrega)
+                        statement.setLong(2, idTrabajador)
+                        if (motivo != null) statement.setString(3, motivo)
+                        statement.executeQuery().use { result ->
+                            check(result.next())
+                            convertir(result)
+                        }
+                    }.also {
+                        val tipo = if (motivo == null) TipoNotificacion.RECICLAJE_CONFIRMADO
+                            else TipoNotificacion.RECICLAJE_RECHAZADO
+                        notificarEntrega(connection, it, tipo, requireNotNull(it.fechaResolucion))
                     }
                 }
             }
         }
 
-    private fun convertir(result: ResultSet) = EntregaWebDto(
+    private fun notificarEntrega(connection: Connection, entrega: EntregaWebDto, tipo: TipoNotificacion, fecha: String) {
+        // La 005/005a acredita el mismo valor devuelto por la resolución, en esta transacción.
+        val mensaje = if (tipo == TipoNotificacion.RECICLAJE_CONFIRMADO) {
+            val puntos = entrega.puntosObtenidos.content.toBigDecimal().toPlainString()
+            "Tu entrega fue validada correctamente. EcoPuntos acreditados: $puntos."
+        } else null
+        connection.notificarEvento007(entrega.idCiudadano, tipo, entrega.id,
+            "${tipo.name}:${entrega.id}", OffsetDateTime.parse(fecha), mensajePrivado = mensaje)
+    }
+
+    private fun convertir(result: ResultSet, incluirColonia: Boolean = false) = EntregaWebDto(
         id = result.getLong("id_registro"),
         idCiudadano = result.getLong("id_usuario"),
         idCentro = result.getLong("id_centro"),
@@ -171,6 +197,7 @@ class EntregasWebRepository {
         estado = result.getString("estado"),
         puntosPorUnidadRegistro = result.getBigDecimal("puntos_por_unidad_registro")?.let(::JsonPrimitive),
         fechaResolucion = result.getObject("fecha_resolucion", OffsetDateTime::class.java)?.toString(),
-        motivoRechazo = result.getString("motivo_rechazo")
+        motivoRechazo = result.getString("motivo_rechazo"),
+        coloniaRegistro = if (incluirColonia) result.getString("colonia_registro") else null
     )
 }

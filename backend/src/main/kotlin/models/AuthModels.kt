@@ -3,12 +3,15 @@ package com.ecosuma.models
 
 import com.ecosuma.data.PostgresUser
 import kotlinx.serialization.Serializable
+import com.ecosuma.notifications.InstalacionRequest
+import com.ecosuma.notifications.VinculacionDto
 
 // Datos recibidos durante el inicio de sesion
 @Serializable
 data class AuthLoginRequest(
     val email: String,
-    val password: String
+    val password: String,
+    val instalacion: InstalacionRequest? = null
 )
 
 // Informacion publica del usuario autenticado
@@ -32,7 +35,8 @@ data class AuthLoginResponse(
     val success: Boolean,
     val message: String,
     val token: String? = null,
-    val user: AuthUserDto? = null
+    val user: AuthUserDto? = null,
+    val vinculacion: VinculacionDto? = null
 )
 
 // Respuesta general para operaciones de autenticacion

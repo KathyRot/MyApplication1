@@ -1,6 +1,11 @@
 package com.ecosuma.data
 
 import com.ecosuma.database.DatabaseFactory
+import com.ecosuma.notifications.TipoNotificacion
+import com.ecosuma.notifications.consultar007
+import com.ecosuma.notifications.notificacionesHabilitadas
+import com.ecosuma.notifications.notificarEvento007
+import com.ecosuma.notifications.transaccion007
 import java.math.BigDecimal
 import java.sql.ResultSet
 import java.time.OffsetDateTime
@@ -65,10 +70,10 @@ class BeneficioRepository {
         consultarCanjes("public.solicitar_canje(?, ?, ?)", listOf(actor, id, clave)).single()
 
     suspend fun confirmar(actor: Long, id: Long) =
-        consultarCanjes("public.confirmar_canje(?, ?)", listOf(actor, id)).single()
+        resolverCanje("public.confirmar_canje(?, ?)", listOf(actor, id), TipoNotificacion.CANJE_REALIZADO)
 
     suspend fun cancelar(actor: Long, id: Long, motivo: String) =
-        consultarCanjes("public.cancelar_canje(?, ?, ?)", listOf(actor, id, motivo)).single()
+        resolverCanje("public.cancelar_canje(?, ?, ?)", listOf(actor, id, motivo), TipoNotificacion.CANJE_CANCELADO)
 
     suspend fun obtenerHistorialCanjes(
         actor: Long, usuario: Long, estado: String?, fecha: OffsetDateTime?, antes: Long?, limite: Int
@@ -90,13 +95,41 @@ class BeneficioRepository {
         "SELECT id_canje FROM public.listar_canjes_vencidos(?)", listOf(100)
     ) { it.getLong("id_canje") }
 
-    suspend fun procesarVencido(id: Long): Boolean = consultar(
-        "SELECT procesado FROM public.procesar_canje_vencido(?)", listOf(id)
-    ) { it.getBoolean("procesado") }.single()
+    suspend fun procesarVencido(id: Long): Boolean = withContext(Dispatchers.IO) {
+        DatabaseFactory.getConnection().use { c ->
+            c.transaccion007 {
+                val procesado = c.consultar007("SELECT procesado FROM public.procesar_canje_vencido(?)", id) {
+                    it.getBoolean("procesado")
+                }.single()
+                if (procesado && notificacionesHabilitadas()) {
+                    val (usuario, fecha) = c.consultar007(
+                        "SELECT id_usuario, fecha_cancelacion FROM public.canjes WHERE id_canje = ?", id
+                    ) { it.getLong(1) to it.getObject(2, OffsetDateTime::class.java) }.single()
+                    c.notificarEvento007(usuario, TipoNotificacion.CANJE_CANCELADO, id, "CANJE_CANCELADO:$id", fecha)
+                }
+                procesado
+            }
+        }
+    }
+
+    private suspend fun resolverCanje(origen: String, args: List<Any?>, tipo: TipoNotificacion): CanjeCiudadanoDto =
+        withContext(Dispatchers.IO) {
+            DatabaseFactory.getConnection().use { c ->
+                c.transaccion007 {
+                    c.consultar007(sqlCanjes(origen), *args.toTypedArray(), mapear = ::canje).single().also {
+                        val fecha = if (tipo == TipoNotificacion.CANJE_REALIZADO) it.fechaConfirmacion else it.fechaCancelacion
+                        c.notificarEvento007(it.usuarioId, tipo, it.id, "${tipo.name}:${it.id}",
+                            OffsetDateTime.parse(requireNotNull(fecha)))
+                    }
+                }
+            }
+        }
+
+    private fun sqlCanjes(origen: String, orden: String = "") =
+        "SELECT c.*, (SELECT b.nombre FROM public.beneficios b WHERE b.id_beneficio = c.id_beneficio) AS beneficio FROM $origen c $orden"
 
     private suspend fun consultarCanjes(origen: String, parametros: List<Any?>, orden: String = "") =
-        consultar("SELECT c.*, (SELECT b.nombre FROM public.beneficios b WHERE b.id_beneficio = c.id_beneficio) AS beneficio FROM $origen c $orden",
-            parametros, ::canje)
+        consultar(sqlCanjes(origen, orden), parametros, ::canje)
 
     private suspend fun <T> consultar(sql: String, parametros: List<Any?>, convertir: (ResultSet) -> T): List<T> =
         withContext(Dispatchers.IO) {

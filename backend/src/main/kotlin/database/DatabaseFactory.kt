@@ -1,5 +1,6 @@
 package com.ecosuma.database
 
+import com.ecosuma.notifications.notificacionesHabilitadas
 import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import java.sql.Connection
@@ -33,6 +34,10 @@ object DatabaseFactory {
             this.password = password
 
             driverClassName = "org.postgresql.Driver"
+            addDataSourceProperty("logServerErrorDetail", "false")
+            if (notificacionesHabilitadas() && host !in setOf("127.0.0.1", "localhost", "[::1]")) {
+                addDataSourceProperty("sslmode", "verify-full")
+            }
 
             maximumPoolSize = 5
             minimumIdle = 1

@@ -2,6 +2,7 @@
 package com.ecosuma.data
 
 import com.ecosuma.database.DatabaseFactory
+import com.ecosuma.notifications.notificarPassword007
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -113,6 +114,7 @@ class PerfilRepository {
 
                     // CONFIRMAR TODAS LAS OPERACIONES
 
+                    connection.notificarPassword007(usuarioId)
                     connection.commit()
 
                     true

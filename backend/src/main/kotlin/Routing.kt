@@ -15,6 +15,9 @@ import com.ecosuma.routes.dashboardRoutes
 import com.ecosuma.routes.beneficioRoutes
 import com.ecosuma.routes.recoveryRoutes
 import com.ecosuma.security.JwtService
+import com.ecosuma.notifications.notificacionesHabilitadas
+import com.ecosuma.notifications.programarNotificaciones
+import com.ecosuma.routes.notificationRoutes
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationStopping
 import io.ktor.server.response.respondText
@@ -46,6 +49,7 @@ fun Application.configureRouting() {
 
         JwtService.verifier()
         programarVencimientoCanjes()
+        if (notificacionesHabilitadas()) programarNotificaciones()
     }
 
     // CREAR COLA DE RECUPERACION
@@ -75,6 +79,7 @@ fun Application.configureRouting() {
         if (postgresEnabled) {
 
             authRoutes()
+            if (notificacionesHabilitadas()) notificationRoutes()
             miCentroRoutes()
             operacionesWebRoutes()
             registroReciclajeRoutes()

@@ -2,6 +2,7 @@
 package com.ecosuma.data
 
 import com.ecosuma.database.DatabaseFactory
+import com.ecosuma.notifications.notificarPassword007
 import com.ecosuma.security.RecoverySecurityService
 import com.ecosuma.security.PasswordService
 import kotlinx.coroutines.Dispatchers
@@ -678,6 +679,7 @@ class RecoveryRepository {
                 usuarioId
             )
 
+            connection.notificarPassword007(usuarioId)
             true
         }
     }

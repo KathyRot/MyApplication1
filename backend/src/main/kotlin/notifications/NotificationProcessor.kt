@@ -2,6 +2,7 @@
 package com.ecosuma.notifications
 
 import kotlinx.coroutines.CancellationException
+import java.time.OffsetDateTime
 
 data class DispositivoNotificacion(
     val id: Long,
@@ -28,7 +29,8 @@ data class ResultadoEnvioDispositivo(
     val dispositivoId: Long,
     val estado: EstadoEnvioNotificacion,
     val mensajeId: String? = null,
-    val codigoError: String? = null
+    val codigoError: String? = null,
+    val noReintentarAntes: OffsetDateTime? = null
 )
 
 data class ResultadoProcesamiento(
@@ -62,6 +64,37 @@ data class ResultadoProcesamiento(
 }
 
 object NotificationProcessor {
+
+    internal suspend fun procesarReserva(
+        reserva: ReservaEnvio,
+        destino: DestinoEnvio,
+    ): ResultadoEnvioDispositivo = try {
+        val aviso = NotificationCatalog.crear(TipoNotificacion.AVISO_IMPORTANTE)
+        clasificar(reserva.id, FirebaseService.enviarNotificacion(
+            token = destino.token,
+            titulo = aviso.titulo,
+            mensaje = aviso.mensaje,
+            datos = mapOf("idPublico" to destino.idPublico.toString()),
+            canal = destino.canal
+        ))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        ResultadoEnvioDispositivo(reserva.id, EstadoEnvioNotificacion.ERROR_TEMPORAL,
+            codigoError = "ERROR_PROCESAMIENTO")
+    }
+
+    internal fun clasificar(id: Long, envio: ResultadoNotificacion): ResultadoEnvioDispositivo {
+        val estado = when {
+            envio.enviada -> EstadoEnvioNotificacion.ACEPTADO_FCM
+            envio.tokenInvalido -> EstadoEnvioNotificacion.TOKEN_INVALIDO
+            envio.reintentar -> EstadoEnvioNotificacion.ERROR_TEMPORAL
+            else -> EstadoEnvioNotificacion.ERROR_PERMANENTE
+        }
+        return ResultadoEnvioDispositivo(id, estado, envio.mensajeId,
+            if (envio.enviada) null else envio.codigoError ?: "ERROR_FCM",
+            envio.noReintentarAntes.takeIf { estado == EstadoEnvioNotificacion.ERROR_TEMPORAL })
+    }
 
     suspend fun procesar(
         notificacion: NotificacionPendiente,

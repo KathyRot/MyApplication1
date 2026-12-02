@@ -2,6 +2,7 @@
 package com.ecosuma
 
 import com.ecosuma.data.PostgresUserRepository
+import com.ecosuma.data.PostgresUser
 import com.ecosuma.models.AuthMessageResponse
 import com.ecosuma.models.Role
 import com.ecosuma.security.JwtService
@@ -22,8 +23,10 @@ fun Application.configureSecurity() {
         return
     }
 
-    val userRepository = PostgresUserRepository()
+    configureSecurity(PostgresUserRepository()::findById)
+}
 
+internal fun Application.configureSecurity(buscarUsuario: suspend (Long) -> PostgresUser?) {
     install(Authentication) {
 
         // AUTENTICACION DE LA APLICACION MOVIL
@@ -58,7 +61,7 @@ fun Application.configureSecurity() {
 
                 } else {
 
-                    val user = userRepository.findById(userId)
+                    val user = buscarUsuario(userId)
 
                     if (user != null &&
                         user.activo &&
@@ -128,7 +131,7 @@ fun Application.configureSecurity() {
 
                 } else {
 
-                    val user = userRepository.findById(userId)
+                    val user = buscarUsuario(userId)
 
                     if (user != null &&
                         user.activo &&

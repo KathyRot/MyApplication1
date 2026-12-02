@@ -7,6 +7,9 @@ import com.ecosuma.models.AuthLoginResponse
 import com.ecosuma.models.Role
 import com.ecosuma.models.toAuthDto
 import com.ecosuma.security.JwtService
+import com.ecosuma.notifications.NotificationRepository
+import com.ecosuma.notifications.SesionNotificaciones
+import com.ecosuma.notifications.notificacionesHabilitadas
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.receive
@@ -149,14 +152,26 @@ private suspend fun procesarInicioSesion(
         "no-store"
     )
 
-    // Devolver los datos del usuario autenticado
-    call.respond(
-        HttpStatusCode.OK,
-        AuthLoginResponse(
-            success = true,
-            message = "Bienvenido, ${user.nombre}",
-            token = token,
-            user = user.toAuthDto()
+    val instalacion = request.instalacion
+    call.responderErrores007 {
+        val vinculacion = if (instalacion != null && user.role == Role.CIUDADANO) {
+            if (!notificacionesHabilitadas()) {
+                call.respond(HttpStatusCode.ServiceUnavailable,
+                    AuthLoginResponse(false, "Registro de instalación temporalmente no disponible"))
+                return@responderErrores007
+            }
+            NotificationRepository().registrar(SesionNotificaciones(user.id, user.versionToken), instalacion, login = true)
+        } else null
+
+        call.respond(
+            HttpStatusCode.OK,
+            AuthLoginResponse(
+                success = true,
+                message = "Bienvenido, ${user.nombre}",
+                token = token,
+                user = user.toAuthDto(),
+                vinculacion = vinculacion
+            )
         )
-    )
+    }
 }
