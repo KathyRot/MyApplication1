@@ -18,7 +18,7 @@ data class EntregaCiudadanoDto(
     val material: String,
     val centroAcopio: String,
     val cantidad: JsonPrimitive,
-    val unidadMedida: String,
+    val unidadMedida: String?,
     val puntosObtenidos: JsonPrimitive,
     val fecha: String,
     val estado: String
@@ -46,7 +46,7 @@ class CiudadanoReciclajeRepository {
             r.fecha_registro,
             r.estado,
             m.nombre AS material,
-            m.unidad_medida,
+            to_jsonb(r)->>'unidad_medida_registro' AS unidad_medida_registro,
             c.nombre AS centro
         FROM public.registros_reciclaje r
         INNER JOIN public.materiales m
@@ -166,7 +166,7 @@ class CiudadanoReciclajeRepository {
             material = rs.getString("material"),
             centroAcopio = rs.getString("centro"),
             cantidad = JsonPrimitive(rs.getBigDecimal("cantidad")),
-            unidadMedida = rs.getString("unidad_medida"),
+            unidadMedida = rs.getString("unidad_medida_registro"),
             puntosObtenidos =
                 JsonPrimitive(rs.getBigDecimal("puntos_obtenidos")),
             fecha = rs.getObject(

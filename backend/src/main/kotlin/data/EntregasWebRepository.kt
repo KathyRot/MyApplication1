@@ -29,7 +29,8 @@ data class EntregaWebDto(
     val puntosPorUnidadRegistro: JsonPrimitive?,
     val fechaResolucion: String?,
     val motivoRechazo: String?,
-    val coloniaRegistro: String? = null
+    val coloniaRegistro: String? = null,
+    val unidadMedidaRegistro: String?
 )
 
 @Serializable
@@ -61,7 +62,8 @@ class EntregasWebRepository(
     private val centros = CentroMaterialRepository()
     private val columnas = """
         id_registro, id_usuario, id_material, id_centro, cantidad, puntos_obtenidos, fecha_registro, estado,
-        puntos_por_unidad_registro, fecha_resolucion, motivo_rechazo
+        puntos_por_unidad_registro, fecha_resolucion, motivo_rechazo,
+        to_jsonb(r)->>'unidad_medida_registro' AS unidad_medida_registro
     """.trimIndent()
 
     suspend fun consultar(filtros: FiltrosEntregasWeb, idTrabajador: Long?): List<EntregaWebDto>? =
@@ -135,7 +137,7 @@ class EntregasWebRepository(
         }
 
         val sql = """
-            SELECT $columnas FROM public.registrar_entrega_reciclaje(?, ?, ?, ?)
+            SELECT $columnas FROM public.registrar_entrega_reciclaje(?, ?, ?, ?) r
         """.trimIndent()
         connection.prepareStatement(sql).use { statement ->
             statement.setLong(1, datos.idCiudadano)
@@ -159,7 +161,7 @@ class EntregasWebRepository(
                 else "rechazar_entrega_reciclaje(?, ?, ?)"
             conectar().use { connection ->
                 connection.transaccion007 {
-                    connection.prepareStatement("SELECT $columnas FROM public.$funcion").use { statement ->
+                    connection.prepareStatement("SELECT $columnas FROM public.$funcion r").use { statement ->
                         statement.setLong(1, idEntrega)
                         statement.setLong(2, idTrabajador)
                         if (motivo != null) statement.setString(3, motivo)
@@ -198,6 +200,7 @@ class EntregasWebRepository(
         puntosPorUnidadRegistro = result.getBigDecimal("puntos_por_unidad_registro")?.let(::JsonPrimitive),
         fechaResolucion = result.getObject("fecha_resolucion", OffsetDateTime::class.java)?.toString(),
         motivoRechazo = result.getString("motivo_rechazo"),
-        coloniaRegistro = if (incluirColonia) result.getString("colonia_registro") else null
+        coloniaRegistro = if (incluirColonia) result.getString("colonia_registro") else null,
+        unidadMedidaRegistro = result.getString("unidad_medida_registro")
     )
 }

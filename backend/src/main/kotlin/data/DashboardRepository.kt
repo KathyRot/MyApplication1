@@ -2,8 +2,8 @@
 package com.ecosuma.data
 
 import com.ecosuma.database.DatabaseFactory
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import com.ecosuma.notifications.conexion007
+import java.sql.Connection
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -11,7 +11,7 @@ import kotlinx.serialization.json.JsonPrimitive
 data class IndicadoresDashboardDto(
     val puntosDisponibles: JsonPrimitive,
     val puntosAcumulados: JsonPrimitive,
-    val kgReciclados: Double,
+    val kgReciclados: JsonPrimitive,
     val entregasRealizadas: Long,
     val beneficiosCanjeados: Long,
     val puntosCanjeados: JsonPrimitive,
@@ -21,7 +21,7 @@ data class IndicadoresDashboardDto(
 @Serializable
 data class ActividadMensualDto(
     val periodo: String,
-    val kgReciclados: Double,
+    val kgReciclados: JsonPrimitive,
     val entregas: Long,
     val puntos: JsonPrimitive
 )
@@ -30,8 +30,8 @@ data class ActividadMensualDto(
 data class MaterialDashboardDto(
     val materialId: Long,
     val material: String,
-    val cantidad: Double,
-    val unidadMedida: String,
+    val cantidad: JsonPrimitive?,
+    val unidadMedida: String?,
     val entregas: Long
 )
 
@@ -43,14 +43,13 @@ data class DashboardCiudadanoDto(
     val materialesReciclados: List<MaterialDashboardDto>
 )
 
-class DashboardRepository {
+class DashboardRepository(private val conectar: () -> Connection = DatabaseFactory::getConnection) {
 
     suspend fun obtenerDashboard(
         usuarioId: Long
     ): DashboardCiudadanoDto =
-        withContext(Dispatchers.IO) {
-
-            DatabaseFactory.getConnection().use { connection ->
+        conexion007(conectar) { connection ->
+            connection.estadisticaLectura {
 
                 val indicadoresSql = """
                     SELECT
@@ -60,11 +59,9 @@ class DashboardRepository {
                         (
                             SELECT COALESCE(SUM(r.cantidad), 0)
                             FROM public.registros_reciclaje r
-                            JOIN public.materiales m
-                                ON m.id_material = r.id_material
                             WHERE r.id_usuario = ?
                               AND r.estado = 'VALIDADO'
-                              AND m.unidad_medida = 'kg'
+                              AND (to_jsonb(r)->>'unidad_medida_registro') = 'kg'
                         ) AS kg_reciclados,
 
                         (
@@ -89,15 +86,15 @@ class DashboardRepository {
                             check(rs.next())
 
                             IndicadoresDashboardDto(
-                                puntosDisponibles = JsonPrimitive(rs.getBigDecimal("disponibles")),
-                                puntosAcumulados = JsonPrimitive(rs.getBigDecimal("acumulados")),
-                                puntosCanjeados = JsonPrimitive(rs.getBigDecimal("canjeados_netos")),
-                                puntosDevueltos = JsonPrimitive(rs.getBigDecimal("devueltos")),
+                                puntosDisponibles = rs.getBigDecimal("disponibles").numeroEstadistico(),
+                                puntosAcumulados = rs.getBigDecimal("acumulados").numeroEstadistico(),
+                                puntosCanjeados = rs.getBigDecimal("canjeados_netos").numeroEstadistico(),
+                                puntosDevueltos = rs.getBigDecimal("devueltos").numeroEstadistico(),
 
                                 kgReciclados =
                                     rs.getBigDecimal(
                                         "kg_reciclados"
-                                    ).toDouble(),
+                                    ).numeroEstadistico(),
 
                                 entregasRealizadas =
                                     rs.getLong(
@@ -138,7 +135,7 @@ class DashboardRepository {
 
                             SUM(
                                 CASE
-                                    WHEN m.unidad_medida = 'kg'
+                                    WHEN (to_jsonb(r)->>'unidad_medida_registro') = 'kg'
                                     THEN r.cantidad
                                     ELSE 0
                                 END
@@ -149,8 +146,6 @@ class DashboardRepository {
                             SUM(r.puntos_obtenidos) AS puntos
 
                         FROM public.registros_reciclaje r
-                        JOIN public.materiales m
-                            ON m.id_material = r.id_material
 
                         WHERE r.id_usuario = ?
                           AND r.estado = 'VALIDADO'
@@ -192,14 +187,14 @@ class DashboardRepository {
                                             kgReciclados =
                                                 rs.getBigDecimal(
                                                     "kg"
-                                                ).toDouble(),
+                                                ).numeroEstadistico(),
 
                                             entregas =
                                                 rs.getLong(
                                                     "entregas"
                                                 ),
 
-                                            puntos = JsonPrimitive(rs.getBigDecimal("puntos"))
+                                            puntos = rs.getBigDecimal("puntos").numeroEstadistico()
                                         )
                                     )
                                 }
@@ -211,8 +206,8 @@ class DashboardRepository {
                     SELECT
                         m.id_material,
                         m.nombre,
-                        m.unidad_medida,
-                        SUM(r.cantidad) AS cantidad,
+                        (to_jsonb(r)->>'unidad_medida_registro') AS unidad_medida_registro,
+                        SUM(r.cantidad) FILTER (WHERE to_jsonb(r)->>'unidad_medida_registro' IS NOT NULL) AS cantidad,
                         COUNT(*) AS entregas
 
                     FROM public.registros_reciclaje r
@@ -226,7 +221,7 @@ class DashboardRepository {
                     GROUP BY
                         m.id_material,
                         m.nombre,
-                        m.unidad_medida
+                        (to_jsonb(r)->>'unidad_medida_registro')
 
                     ORDER BY entregas DESC, m.nombre
                 """.trimIndent()
@@ -258,11 +253,11 @@ class DashboardRepository {
                                             cantidad =
                                                 rs.getBigDecimal(
                                                     "cantidad"
-                                                ).toDouble(),
+                                                )?.numeroEstadistico(),
 
                                             unidadMedida =
                                                 rs.getString(
-                                                    "unidad_medida"
+                                                    "unidad_medida_registro"
                                                 ),
 
                                             entregas =

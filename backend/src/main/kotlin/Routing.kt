@@ -15,6 +15,8 @@ import com.ecosuma.routes.operacionesWebRoutes
 import com.ecosuma.routes.registroReciclajeRoutes
 import com.ecosuma.routes.perfilRoutes
 import com.ecosuma.routes.dashboardRoutes
+import com.ecosuma.routes.estadisticasRoutes
+import com.ecosuma.data.EstadisticasRepository
 import com.ecosuma.routes.beneficioRoutes
 import com.ecosuma.routes.recoveryRoutes
 import com.ecosuma.security.JwtService
@@ -65,6 +67,14 @@ fun Application.configureRouting() {
         if (programasEnabled) programarRecordatoriosCampanas()
     }
 
+    val estadisticas = if (postgresEnabled && System.getenv("ECOSUMA_ESTADISTICAS_ENABLED") == "true") {
+        EstadisticasRepository().takeIf {
+            it.disponible().also { disponible ->
+                if (!disponible) environment.log.warn("Estadísticas deshabilitadas: faltan 011, 005c o 011a")
+            }
+        }
+    } else null
+
     // CREAR COLA DE RECUPERACION
 
     val recoveryEmailQueue = if (postgresEnabled) {
@@ -100,6 +110,7 @@ fun Application.configureRouting() {
             registroReciclajeRoutes()
             perfilRoutes()
             dashboardRoutes()
+            estadisticas?.let { estadisticasRoutes(it) }
             beneficioRoutes()
 
             // Recuperacion de contrasena
