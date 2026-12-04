@@ -2,7 +2,7 @@
 package com.ecosuma.routes
 
 import com.ecosuma.data.PerfilRepository
-import com.ecosuma.data.PostgresUserRepository
+import com.ecosuma.security.JwtService
 import com.ecosuma.models.AuthMessageResponse
 import com.ecosuma.models.Role
 import com.ecosuma.security.PasswordService
@@ -52,7 +52,6 @@ data class CambiarPasswordRequest(
 
 fun Route.perfilRoutes() {
 
-    val userRepository = PostgresUserRepository()
     val perfilRepository = PerfilRepository()
 
     authenticate("auth-jwt") {
@@ -66,7 +65,10 @@ fun Route.perfilRoutes() {
                     call.principal<JWTPrincipal>()
                         ?.payload?.subject?.toLongOrNull()
 
-                if (usuarioId == null || usuarioId <= 0) {
+                val version = call.principal<JWTPrincipal>()?.payload
+                    ?.getClaim(JwtService.TOKEN_VERSION_CLAIM)?.asLong()
+
+                if (usuarioId == null || usuarioId <= 0 || version == null || version < 0) {
 
                     call.respond(
                         HttpStatusCode.Unauthorized,
@@ -80,7 +82,7 @@ fun Route.perfilRoutes() {
                 }
 
                 val usuario =
-                    userRepository.findById(usuarioId)
+                    perfilRepository.consultar(usuarioId, version)
 
                 if (usuario == null ||
                     !usuario.activo ||
@@ -127,7 +129,10 @@ fun Route.perfilRoutes() {
                     call.principal<JWTPrincipal>()
                         ?.payload?.subject?.toLongOrNull()
 
-                if (usuarioId == null || usuarioId <= 0) {
+                val version = call.principal<JWTPrincipal>()?.payload
+                    ?.getClaim(JwtService.TOKEN_VERSION_CLAIM)?.asLong()
+
+                if (usuarioId == null || usuarioId <= 0 || version == null || version < 0) {
 
                     call.respond(
                         HttpStatusCode.Unauthorized,
@@ -206,6 +211,7 @@ fun Route.perfilRoutes() {
                 val actualizado =
                     perfilRepository.actualizarPerfil(
                         usuarioId = usuarioId,
+                        version = version,
                         nombre = nombre,
                         apellido = apellido,
                         telefono = telefono,
@@ -241,7 +247,10 @@ fun Route.perfilRoutes() {
                     call.principal<JWTPrincipal>()
                         ?.payload?.subject?.toLongOrNull()
 
-                if (usuarioId == null || usuarioId <= 0) {
+                val version = call.principal<JWTPrincipal>()?.payload
+                    ?.getClaim(JwtService.TOKEN_VERSION_CLAIM)?.asLong()
+
+                if (usuarioId == null || usuarioId <= 0 || version == null || version < 0) {
 
                     call.respond(
                         HttpStatusCode.Unauthorized,
@@ -320,13 +329,9 @@ fun Route.perfilRoutes() {
                     return@put
                 }
 
-                val usuario =
-                    userRepository.findById(usuarioId)
+                val hashAnterior = perfilRepository.contextoPassword(usuarioId, version)
 
-                if (usuario == null ||
-                    !usuario.activo ||
-                    usuario.role != Role.CIUDADANO
-                ) {
+                if (hashAnterior == null) {
 
                     call.respond(
                         HttpStatusCode.Unauthorized,
@@ -344,7 +349,7 @@ fun Route.perfilRoutes() {
 
                         PasswordService.verify(
                             solicitud.passwordActual,
-                            usuario.passwordHash
+                            hashAnterior
                         )
                     }
 
@@ -372,7 +377,8 @@ fun Route.perfilRoutes() {
                 val actualizado =
                     perfilRepository.actualizarPassword(
                         usuarioId = usuarioId,
-                        hashAnterior = usuario.passwordHash,
+                        version = version,
+                        hashAnterior = hashAnterior,
                         nuevoHash = nuevoHash
                     )
 

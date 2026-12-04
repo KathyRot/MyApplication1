@@ -97,7 +97,7 @@ class RecoveryEmailQueue(
         if (!enviado) {
 
             repository.invalidarPorErrorCorreo(
-                solicitud.id
+                solicitud
             )
 
             logger.warn(

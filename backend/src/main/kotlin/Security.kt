@@ -2,7 +2,6 @@
 package com.ecosuma
 
 import com.ecosuma.data.PostgresUserRepository
-import com.ecosuma.data.PostgresUser
 import com.ecosuma.models.AuthMessageResponse
 import com.ecosuma.models.Role
 import com.ecosuma.security.JwtService
@@ -23,10 +22,16 @@ fun Application.configureSecurity() {
         return
     }
 
-    configureSecurity(PostgresUserRepository()::findById)
+    val repository = PostgresUserRepository()
+    instalarAutenticacion { id, role, version ->
+        val identidad = repository.consultarIdentidad(id)
+        identidad != null && identidad.activo && identidad.role == role &&
+            JwtService.versionTokenValida(version, identidad.version) &&
+            repository.verificarSesion(id, role, version)
+    }
 }
 
-internal fun Application.configureSecurity(buscarUsuario: suspend (Long) -> PostgresUser?) {
+internal fun Application.instalarAutenticacion(validar: suspend (Long, String, Long) -> Boolean) {
     install(Authentication) {
 
         // AUTENTICACION DE LA APLICACION MOVIL
@@ -59,26 +64,9 @@ internal fun Application.configureSecurity(buscarUsuario: suspend (Long) -> Post
 
                     null
 
-                } else {
-
-                    val user = buscarUsuario(userId)
-
-                    if (user != null &&
-                        user.activo &&
-                        user.role == Role.CIUDADANO &&
-                        JwtService.versionTokenValida(
-                            versionJwt = versionJwt,
-                            versionUsuario = user.versionToken
-                        )
-                    ) {
-
-                        JWTPrincipal(credential.payload)
-
-                    } else {
-
-                        null
-                    }
-                }
+                } else if (validar(userId, requireNotNull(tokenRole), versionJwt)) {
+                    JWTPrincipal(credential.payload)
+                } else null
             }
 
             challenge { _, _ ->
@@ -129,27 +117,9 @@ internal fun Application.configureSecurity(buscarUsuario: suspend (Long) -> Post
 
                     null
 
-                } else {
-
-                    val user = buscarUsuario(userId)
-
-                    if (user != null &&
-                        user.activo &&
-                        user.role.name == tokenRole &&
-                        user.role.name in rolesPermitidos &&
-                        JwtService.versionTokenValida(
-                            versionJwt = versionJwt,
-                            versionUsuario = user.versionToken
-                        )
-                    ) {
-
-                        JWTPrincipal(credential.payload)
-
-                    } else {
-
-                        null
-                    }
-                }
+                } else if (validar(userId, requireNotNull(tokenRole), versionJwt)) {
+                    JWTPrincipal(credential.payload)
+                } else null
             }
 
             challenge { _, _ ->

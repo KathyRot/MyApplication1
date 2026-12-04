@@ -155,10 +155,10 @@ internal class NotificationRepository(
         try {
             return conexion007(conectar) { c ->
                 if (login && (datos.reasignar || id != null)) {
-                    c.consultar007("SELECT * FROM public.reasignar_instalacion_usuario(?, ?, ?, ?, ?, ?, ?)",
+                    c.consultar007("SELECT * FROM ecosuma_operacion.reasignar_instalacion_usuario(?, ?, ?, ?, ?, ?, ?)",
                         sesion.usuario, uuid, credencial, datos.tokenFcm, sesion.version, id, version, mapear = ::vinculo)
                 } else {
-                    c.consultar007("SELECT * FROM public.registrar_dispositivo_usuario(?, ?, ?, ?, ?, ?)",
+                    c.consultar007("SELECT * FROM ecosuma_operacion.registrar_dispositivo_usuario(?, ?, ?, ?, ?, ?)",
                         sesion.usuario, uuid, credencial, datos.tokenFcm, sesion.version, login, mapear = ::vinculo)
                 }.single()
             }

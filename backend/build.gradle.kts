@@ -58,4 +58,6 @@ tasks.withType<Test>().configureEach {
         "ECOSUMA_JWT_SECRET",
         "ecosuma-clave-exclusiva-para-pruebas-locales-2026"
     )
+
+    environment("ECOSUMA_RECOVERY_SECRET", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
 }

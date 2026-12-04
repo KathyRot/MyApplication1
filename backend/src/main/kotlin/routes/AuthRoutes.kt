@@ -2,14 +2,17 @@
 package com.ecosuma.routes
 
 import com.ecosuma.data.PostgresUserRepository
+import com.ecosuma.data.LoginChannel
+import com.ecosuma.database.DatabaseFactory
+import com.ecosuma.database.JdbcPool
+import com.ecosuma.notifications.NotificationRepository
+import com.ecosuma.notifications.SesionNotificaciones
+import com.ecosuma.notifications.notificacionesHabilitadas
 import com.ecosuma.models.AuthLoginRequest
 import com.ecosuma.models.AuthLoginResponse
 import com.ecosuma.models.Role
 import com.ecosuma.models.toAuthDto
 import com.ecosuma.security.JwtService
-import com.ecosuma.notifications.NotificationRepository
-import com.ecosuma.notifications.SesionNotificaciones
-import com.ecosuma.notifications.notificacionesHabilitadas
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.receive
@@ -18,10 +21,9 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 
-fun Route.authRoutes() {
+fun Route.authRoutes() = authRoutes(PostgresUserRepository())
 
-    val userRepository = PostgresUserRepository()
-
+internal fun Route.authRoutes(userRepository: PostgresUserRepository) {
     route("/api/auth") {
 
         // Inicio de sesión exclusivo para la aplicación móvil
@@ -30,6 +32,7 @@ fun Route.authRoutes() {
             procesarInicioSesion(
                 call = call,
                 userRepository = userRepository,
+                canal = LoginChannel.MOBILE,
                 rolesPermitidos = setOf(
                     Role.CIUDADANO
                 ),
@@ -46,6 +49,7 @@ fun Route.authRoutes() {
             procesarInicioSesion(
                 call = call,
                 userRepository = userRepository,
+                canal = LoginChannel.WEB,
                 rolesPermitidos = setOf(
                     Role.ADMINISTRADOR,
                     Role.ACOPIO
@@ -63,6 +67,7 @@ fun Route.authRoutes() {
 private suspend fun procesarInicioSesion(
     call: ApplicationCall,
     userRepository: PostgresUserRepository,
+    canal: LoginChannel,
     rolesPermitidos: Set<Role>,
     mensajeAccesoDenegado: String
 ) {
@@ -109,10 +114,17 @@ private suspend fun procesarInicioSesion(
     // Autenticar usuario mediante PostgreSQL
     val user = userRepository.authenticate(
         email,
-        password
+        password,
+        canal
     )
 
     if (user == null) {
+        // Mantener el 403 histórico únicamente para credenciales válidas del otro canal.
+        val otroCanal = if (canal == LoginChannel.MOBILE) LoginChannel.WEB else LoginChannel.MOBILE
+        if (userRepository.authenticate(email, password, otroCanal) != null) {
+            call.respond(HttpStatusCode.Forbidden, AuthLoginResponse(false, mensajeAccesoDenegado))
+            return
+        }
 
         call.respond(
             HttpStatusCode.Unauthorized,
@@ -156,11 +168,14 @@ private suspend fun procesarInicioSesion(
     call.responderErrores007 {
         val vinculacion = if (instalacion != null && user.role == Role.CIUDADANO) {
             if (!notificacionesHabilitadas()) {
-                call.respond(HttpStatusCode.ServiceUnavailable,
-                    AuthLoginResponse(false, "Registro de instalación temporalmente no disponible"))
+                call.respond(
+                    HttpStatusCode.ServiceUnavailable,
+                    AuthLoginResponse(false, "Registro de instalación temporalmente no disponible")
+                )
                 return@responderErrores007
             }
-            NotificationRepository().registrar(SesionNotificaciones(user.id, user.versionToken), instalacion, login = true)
+            NotificationRepository { DatabaseFactory.getConnection(JdbcPool.API) }
+                .registrar(SesionNotificaciones(user.id, user.versionToken), instalacion, login = true)
         } else null
 
         call.respond(
