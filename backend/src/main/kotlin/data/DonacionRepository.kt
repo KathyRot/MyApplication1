@@ -65,15 +65,35 @@ internal class DonacionRepository(private val jdbc: SecurityJdbc = SecurityJdbc(
         }.single()
 
     suspend fun detalle(s: SesionNotificaciones, rol: Role, id: Long) =
-        operar(s, "SELECT * FROM ecosuma_operacion.obtener_donacion(?, ?, ?)", id) { donacion(it, rol) }.single()
+        if (rol == Role.CIUDADANO) {
+            historialPropio(s, id, null, null, null, 1)
+                .singleOrNull() ?: throw SQLException("Donación no encontrada", "P0002")
+        } else {
+            operar(s, "SELECT * FROM ecosuma_operacion.obtener_donacion(?, ?, ?)", id) { donacion(it, rol) }.single()
+        }
 
     suspend fun listar(s: SesionNotificaciones, rol: Role, f: FiltrosDonacion) =
-        operar(s, """
-            SELECT * FROM ecosuma_operacion.listar_donaciones(?, ?, ?::text, ?::bigint, ?::bigint, ?::bigint,
-                ?::timestamptz, ?::timestamptz, ?::timestamptz, ?::bigint, ?)
-            ORDER BY fecha_registro DESC, id_donacion DESC
-            """.trimIndent(), f.estado?.name, f.centro, f.tipo, f.campana, f.desde, f.hasta,
-            f.antesDeFecha, f.antesDeId, f.limite) { donacion(it, rol) }
+        if (rol == Role.CIUDADANO && listOf(f.centro, f.tipo, f.campana, f.desde, f.hasta).all { it == null }) {
+            historialPropio(s, null, f.estado, f.antesDeFecha, f.antesDeId, f.limite)
+        } else {
+            // Estos filtros del listado HTTP solo existen en la fachada operativa.
+            operar(s, """
+                SELECT * FROM ecosuma_operacion.listar_donaciones(?, ?, ?::text, ?::bigint, ?::bigint, ?::bigint,
+                    ?::timestamptz, ?::timestamptz, ?::timestamptz, ?::bigint, ?)
+                ORDER BY fecha_registro DESC, id_donacion DESC
+                """.trimIndent(), f.estado?.name, f.centro, f.tipo, f.campana, f.desde, f.hasta,
+                f.antesDeFecha, f.antesDeId, f.limite) { donacion(it, rol) }
+        }
+
+    private suspend fun historialPropio(
+        s: SesionNotificaciones, id: Long?, estado: EstadoDonacion?, antesFecha: OffsetDateTime?, antesId: Long?, limite: Int
+    ) =
+        jdbc.operacion("""
+            SELECT * FROM ecosuma_estadisticas.historial_donaciones_propio(
+                ?, ?, ?::bigint, ?::text, ?::timestamptz, ?::bigint, ?)
+            """.trimIndent(), s.usuario, s.version, id, estado?.name, antesFecha, antesId, limite) {
+            donacion(it, Role.CIUDADANO)
+        }
 
     suspend fun resolver(s: SesionNotificaciones, id: Long, operacion: ResolucionDonacion, motivo: String? = null): CambioDonacionDto {
         val confirmar = operacion == ResolucionDonacion.CONFIRMAR

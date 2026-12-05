@@ -34,12 +34,14 @@ internal class CiudadanoReciclajeRepository(private val jdbc: SecurityJdbc = Sec
     suspend fun obtenerHistorial(
         actor: ActorOperacion, estado: EstadoEntrega?, antesDeId: Long?, limite: Int
     ): List<EntregaCiudadanoDto> =
-        jdbc.listarEntregas(actor, filtros = FiltrosEntregasWeb(null, null, estado, null, null, antesDeId, limite),
-            convertir = ::convertirEntrega)
+        historial(actor, null, estado, antesDeId, limite)
 
     suspend fun buscarEntrega(actor: ActorOperacion, registroId: Long): EntregaCiudadanoDto? =
-        jdbc.listarEntregas(actor, registroId, FiltrosEntregasWeb(null, null, null, null, null, null, 1),
-            convertir = ::convertirEntrega).singleOrNull()
+        historial(actor, registroId, null, null, 1).singleOrNull()
+
+    private suspend fun historial(actor: ActorOperacion, registro: Long?, estado: EstadoEntrega?, antes: Long?, limite: Int) =
+        jdbc.operacion("SELECT * FROM ecosuma_estadisticas.historial_reciclaje_propio(?, ?, ?::bigint, ?::text, ?::bigint, ?)",
+            actor.id, actor.version, registro, estado?.name, antes, limite, convertir = ::convertirEntrega)
 
     suspend fun obtenerPuntos(actor: ActorOperacion): EcoPuntosCiudadanoDto =
         jdbc.operacion("SELECT * FROM ecosuma_operacion.consultar_saldo_propio(?, ?)", actor.id, actor.version) { fila ->

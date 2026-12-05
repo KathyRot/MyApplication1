@@ -1,5 +1,6 @@
 package com.ecosuma
 
+import com.ecosuma.data.EstadisticasRepository
 import com.ecosuma.data.programarVencimientoCanjes
 import com.ecosuma.data.programarRecordatoriosCampanas
 import com.ecosuma.database.DatabaseFactory
@@ -9,7 +10,9 @@ import com.ecosuma.notifications.programarNotificaciones
 import com.ecosuma.routes.authRoutes
 import com.ecosuma.routes.beneficioRoutes
 import com.ecosuma.routes.centroAcopioRoutes
+import com.ecosuma.routes.dashboardRoutes
 import com.ecosuma.routes.donacionRoutes
+import com.ecosuma.routes.estadisticasRoutes
 import com.ecosuma.routes.materialRoutes
 import com.ecosuma.routes.miCentroRoutes
 import com.ecosuma.routes.notificationRoutes
@@ -25,6 +28,7 @@ import io.ktor.server.application.ApplicationStopping
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
+import kotlinx.coroutines.runBlocking
 
 fun Application.configureRouting() {
     val postgresEnabled = System.getenv("ECOSUMA_DB_ENABLED") == "true"
@@ -46,6 +50,13 @@ fun Application.configureRouting() {
             monitor.subscribe(ApplicationStopping) { queue.cerrar() }
         }
     } else null
+    val estadisticas = if (postgresEnabled && System.getenv("ECOSUMA_ESTADISTICAS_ENABLED") == "true") {
+        val repo = EstadisticasRepository()
+        if (runBlocking { repo.disponible() }) repo else {
+            environment.log.warn("Estadísticas deshabilitadas por incompatibilidad SQL")
+            null
+        }
+    } else null
 
     routing {
         if (recoveryEmailQueue != null) {
@@ -58,6 +69,8 @@ fun Application.configureRouting() {
             operacionesWebRoutes()
             registroReciclajeRoutes()
             beneficioRoutes()
+            dashboardRoutes()
+            estadisticas?.let { estadisticasRoutes(it) }
             if (notificaciones) notificationRoutes()
             if (programas) programasAmbientalesRoutes()
             if (donaciones) donacionRoutes()

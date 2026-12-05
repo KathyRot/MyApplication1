@@ -8,13 +8,19 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 internal class SecurityJdbc(private val connect: (JdbcPool) -> Connection = DatabaseFactory::getConnection) {
-    suspend fun <T> run(pool: JdbcPool, transaction: Boolean = false, operation: (Connection) -> T): T =
+    suspend fun <T> run(
+        pool: JdbcPool, transaction: Boolean = false, readOnlySnapshot: Boolean = false, operation: (Connection) -> T
+    ): T =
         withContext(Dispatchers.IO) {
             var attempt = 1
             while (true) {
                 try {
                     return@withContext connect(pool).use { connection ->
-                        if (transaction) connection.inTransaction(operation) else operation(connection)
+                        if (readOnlySnapshot) {
+                            connection.transactionIsolation = Connection.TRANSACTION_REPEATABLE_READ
+                            connection.isReadOnly = true
+                        }
+                        if (transaction || readOnlySnapshot) connection.inTransaction(operation) else operation(connection)
                     }
                 } catch (error: SQLException) {
                     // Estos estados garantizan que PostgreSQL abortó la operación.

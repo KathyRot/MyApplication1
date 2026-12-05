@@ -8,16 +8,13 @@ import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 
-fun Route.dashboardRoutes() {
-
-    val repository = DashboardRepository()
-
+internal fun Route.dashboardRoutes(repository: DashboardRepository = DashboardRepository()) {
     authenticate("auth-jwt") {
 
         get("/api/dashboard") {
 
-            call.operacionWeb(Role.CIUDADANO) { usuarioId ->
-                respond(repository.obtenerDashboard(usuarioId))
+            call.operacionAutenticada(Role.CIUDADANO) { actor ->
+                respond(repository.obtenerDashboard(actor))
             }
         }
     }

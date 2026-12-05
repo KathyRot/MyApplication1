@@ -197,6 +197,14 @@ class Donacion010Test {
                     assertEquals(listOf(62L, 1L, 15L, null), args)
                     listOf(fila("CANCELADA") + ("aplicado" to true))
                 }
+                "historial_donaciones_propio" in sql -> {
+                    assertEquals(listOf<Any?>(1L, 62L, args[2], null, null, null, args[6]), args)
+                    when (args[2]) {
+                        null -> { assertEquals(20, args[6]); listOf(fila()) }
+                        15L -> { assertEquals(1, args[6]); listOf(fila()) }
+                        else -> emptyList()
+                    }
+                }
                 else -> error(sql)
             }
         })
@@ -225,6 +233,11 @@ class Donacion010Test {
         assertEquals(HttpStatusCode.OK, client.put("$ciudadano/15/cancelar") {
             bearerAuth(token(Role.CIUDADANO))
         }.status)
+        val historial = client.get(ciudadano) { bearerAuth(token(Role.CIUDADANO)) }
+        assertEquals(HttpStatusCode.OK, historial.status)
+        assertFalse(historial.bodyAsText().contains("idUsuarioRegistro"))
+        assertEquals(HttpStatusCode.OK, client.get("$ciudadano/15") { bearerAuth(token(Role.CIUDADANO)) }.status)
+        assertEquals(HttpStatusCode.NotFound, client.get("$ciudadano/16") { bearerAuth(token(Role.CIUDADANO)) }.status)
     }
 
     private fun fila(estado: String = "PENDIENTE"): Map<String, Any?> = mapOf(
@@ -266,7 +279,8 @@ class Donacion010Test {
                 "commit", "rollback" -> { assertTrue(transaccion); pasos.add(metodo); null }
                 "prepareStatement" -> {
                     val sql = args[0] as String
-                    assertTrue("FROM ecosuma_operacion." in sql, sql)
+                    val esquema = if ("historial_donaciones_propio" in sql) "ecosuma_estadisticas" else "ecosuma_operacion"
+                    assertTrue("FROM $esquema." in sql, sql)
                     assertFalse("public." in sql, sql)
                     val parametros = sortedMapOf<Int, Any?>()
                     proxy<PreparedStatement> { op, p ->

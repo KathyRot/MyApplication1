@@ -158,23 +158,24 @@ class Security012aJdbcTest {
                 listOf(mapOf("disponibles" to BigDecimal("7.50"), "acumulados" to BigDecimal.TEN,
                     "canjeados_netos" to BigDecimal("2.50"), "devueltos" to BigDecimal.ZERO))
             } else {
-                assertEquals("listar_entregas", funcion)
                 when (argumentos.first()) {
                     8L -> {
+                        assertEquals("listar_entregas", funcion)
                         assertEquals(listOf<Any?>(8L, 15L, null, 41L, null, "VALIDADO", null, null, 30L, 2), argumentos)
                         listOf(entrega("VALIDADO"))
                     }
                     9L -> {
+                        assertEquals("listar_entregas", funcion)
                         assertEquals(listOf<Any?>(9L, 15L, null, null, 4L, null, null, null, null, 100), argumentos)
                         listOf(entrega("VALIDADO"))
                     }
-                    else -> when (argumentos[2]) {
-                        null -> {
-                            assertEquals(listOf<Any?>(41L, 15L, null, null, null, null, null, null, 31L, 1), argumentos)
+                    else -> {
+                        assertEquals("historial_reciclaje_propio", funcion)
+                        if (argumentos[2] == null) {
+                            assertEquals(listOf<Any?>(41L, 15L, null, null, 31L, 1), argumentos)
                             listOf(entrega("VALIDADO"))
-                        }
-                        else -> {
-                            assertEquals(listOf<Any?>(41L, 15L, 56L, null, null, null, null, null, null, 1), argumentos)
+                        } else {
+                            assertEquals(listOf<Any?>(41L, 15L, 56L, null, null, 1), argumentos)
                             emptyList()
                         }
                     }
@@ -293,8 +294,10 @@ class Security012aJdbcTest {
     }
 
     private fun sentencia(sql: String, responder: (String, List<Any?>) -> List<Map<Any, Any?>>): PreparedStatement {
-        val llamada = Regex("""SELECT (?:\* FROM )?ecosuma_operacion\.([a-z_]+)\([?,:\w\s]+\)""").matchEntire(sql)
-        val funcion = checkNotNull(llamada) { "SQL fuera de la fachada: $sql" }.groupValues[1]
+        val llamada = Regex("""SELECT (?:\* FROM )?ecosuma_(operacion|estadisticas)\.([a-z_]+)\([?,:\w\s]+\)""")
+            .matchEntire(sql)
+        val (esquema, funcion) = checkNotNull(llamada) { "SQL fuera de la fachada: $sql" }.destructured
+        assertEquals(if (funcion == "historial_reciclaje_propio") "estadisticas" else "operacion", esquema)
         val argumentos = sortedMapOf<Int, Any?>()
         return proxy { metodo, args ->
             when (metodo) {

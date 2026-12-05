@@ -91,6 +91,15 @@ class Security012bJdbcTest {
                     listOf(mapOf("id_movimiento" to 18L, "id_canje" to 30L, "tipo" to "DEVOLUCION",
                         "puntos" to BigDecimal("6.25"), "fecha_movimiento" to fecha))
                 }
+                "historial_canjes_propio" -> {
+                    assertEquals(listOf<Any?>(7L, 71L, "CANCELADO", null, null, 100), args)
+                    listOf(canje("CANCELADO"))
+                }
+                "movimientos_ecopuntos_propios" -> {
+                    assertEquals(listOf<Any?>(7L, 71L, null, null, 1), args)
+                    listOf(mapOf("id_movimiento" to 18L, "id_canje" to 30L, "tipo" to "DEVOLUCION",
+                        "puntos" to BigDecimal("6.25"), "fecha_movimiento" to fecha))
+                }
                 else -> error("Función inesperada: $funcion")
             }
         }
@@ -152,7 +161,13 @@ class Security012bJdbcTest {
         }
         assertEquals(HttpStatusCode.OK, movimientos.status)
         assertTrue("DEVOLUCION" in movimientos.bodyAsText())
-        assertEquals(12, jdbc.consultas.size)
+        val historial = client.get("/api/canjes/historial?estado=CANCELADO") { bearerAuth(ciudadano) }
+        assertEquals(HttpStatusCode.OK, historial.status)
+        assertTrue("CANCELADO" in historial.bodyAsText())
+        val propios = client.get("/api/canjes/movimientos?limite=1") { bearerAuth(ciudadano) }
+        assertEquals(HttpStatusCode.OK, propios.status)
+        assertTrue("DEVOLUCION" in propios.bodyAsText())
+        assertEquals(14, jdbc.consultas.size)
     }
 
     @Test
@@ -284,7 +299,11 @@ class Security012bJdbcTest {
         }
 
         private fun sentencia(sql: String, ejecutada: (String) -> Unit): PreparedStatement {
-            val schema = if (esperado == JdbcPool.API) "ecosuma_operacion" else "ecosuma_worker"
+            val schema = when {
+                esperado == JdbcPool.WORKER -> "ecosuma_worker"
+                "historial_canjes_propio" in sql || "movimientos_ecopuntos_propios" in sql -> "ecosuma_estadisticas"
+                else -> "ecosuma_operacion"
+            }
             val coincidencia = Regex("""SELECT (?:\* FROM |[a-z_]+ FROM )?$schema\.([a-z_]+)\([?,:\w\s]+\)""")
                 .matchEntire(sql)
             val funcion = checkNotNull(coincidencia) { "SQL fuera de la fachada: $sql" }.groupValues[1]

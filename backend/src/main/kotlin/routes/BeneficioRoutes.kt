@@ -63,10 +63,10 @@ internal fun Route.beneficioRoutes(jdbc: SecurityJdbc = SecurityJdbc()) {
                 call.operacionAutenticada(Role.CIUDADANO) { respond(repo.saldo(it, it.id)) }
             }
             get("/movimientos") {
-                call.operacionAutenticada(Role.CIUDADANO) { listarMovimientos(repo, it, it.id) }
+                call.operacionAutenticada(Role.CIUDADANO) { listarMovimientos(repo, it, null) }
             }
             get("/historial") {
-                call.operacionAutenticada(Role.CIUDADANO) { historial(repo, it, it.id) }
+                call.operacionAutenticada(Role.CIUDADANO) { historial(repo, it, null) }
             }
             get("/{id}") {
                 call.operacionAutenticada(Role.CIUDADANO) { detalle(repo, it) }
@@ -160,7 +160,7 @@ private suspend fun ApplicationCall.listarBeneficios(
         idPositivo(query["despuesDeId"]), limite(query["limite"])))
 }
 
-private suspend fun ApplicationCall.historial(repo: BeneficioRepository, actor: ActorOperacion, usuario: Long) {
+private suspend fun ApplicationCall.historial(repo: BeneficioRepository, actor: ActorOperacion, usuario: Long?) {
     val query = request.queryParameters
     val estado = query["estado"]
     if (estado != null && estado !in setOf("PENDIENTE", "CONFIRMADO", "CANCELADO")) {
@@ -170,7 +170,7 @@ private suspend fun ApplicationCall.historial(repo: BeneficioRepository, actor: 
     respond(repo.obtenerHistorialCanjes(actor, usuario, estado, antesFecha, antesId, limite(query["limite"])))
 }
 
-private suspend fun ApplicationCall.listarMovimientos(repo: BeneficioRepository, actor: ActorOperacion, titular: Long) {
+private suspend fun ApplicationCall.listarMovimientos(repo: BeneficioRepository, actor: ActorOperacion, titular: Long?) {
     val (antesFecha, antesId) = cursorCanje()
     respond(repo.movimientos(actor, titular, antesFecha, antesId, limite(request.queryParameters["limite"])))
 }

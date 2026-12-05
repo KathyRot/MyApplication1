@@ -1,12 +1,11 @@
 package com.ecosuma.data
 
-import com.ecosuma.database.DatabaseFactory
+import com.ecosuma.database.JdbcPool
+import com.ecosuma.database.SecurityJdbc
 import com.ecosuma.models.*
-import com.ecosuma.notifications.*
 import java.math.BigDecimal
 import java.sql.Connection
 import java.sql.ResultSet
-import java.sql.SQLException
 import java.time.LocalDate
 import java.time.OffsetDateTime
 import kotlinx.serialization.ExperimentalSerializationApi
@@ -27,85 +26,124 @@ internal data class FiltrosEstadisticos(
     val colonia: String? = null
 )
 
-internal fun <T> Connection.estadisticaLectura(bloque: () -> T): T {
-    transactionIsolation = Connection.TRANSACTION_REPEATABLE_READ
-    isReadOnly = true
-    return transaccion007(bloque)
-}
+internal class EstadisticasRepository(private val jdbc: SecurityJdbc = SecurityJdbc()) {
+    suspend fun disponible(): Boolean =
+        jdbc.operacion("SELECT * FROM ecosuma_estadisticas.compatibilidad()") {
+            it.getBoolean("unidad_historica") && it.getBoolean("estadisticas") && it.getBoolean("detalle_unidad_historica")
+        }.single()
 
-internal class EstadisticasRepository(private val conectar: () -> Connection = DatabaseFactory::getConnection) {
-    fun disponible(): Boolean = conectar().use { c ->
-        c.consultar007("""
-            SELECT to_regprocedure('public.resumen_catalogos_011(bigint)') IS NOT NULL
-              AND to_regprocedure('public.listar_reciclaje_unidad_desconocida_011a(bigint,timestamp with time zone,timestamp with time zone,text,bigint,bigint,bigint,text,text,text,bigint,integer)') IS NOT NULL
-              AND EXISTS (SELECT FROM pg_catalog.pg_attribute
-                 WHERE attrelid = to_regclass('public.registros_reciclaje')
-                   AND attname = 'unidad_medida_registro' AND NOT attisdropped)
-            """.trimIndent()) { it.getBoolean(1) }.single()
-    }
-
-    suspend fun <T> leer(sesion: SesionNotificaciones, rol: Role, bloque: ConsultasEstadisticas.() -> T): T =
-        conexion007(conectar) { c ->
-            c.estadisticaLectura {
-                // REPEATABLE READ READ ONLY admite SELECT, sin bloqueos de fila.
-                val vigente = c.consultar007("""
-                    SELECT version_token FROM public.usuarios WHERE id_usuario = ? AND activo AND rol = ?
-                    """.trimIndent(), sesion.usuario, rol.name) { it.getLong(1) }.singleOrNull()
-                if (vigente != sesion.version) throw SQLException("Sesión obsoleta", "P0701")
-                ConsultasEstadisticas(c, sesion.usuario).bloque()
-            }
+    suspend fun <T> leer(actor: ActorOperacion, bloque: ConsultasEstadisticas.() -> T): T =
+        jdbc.run(JdbcPool.API, readOnlySnapshot = true) { conexion ->
+            ConsultasEstadisticas(conexion, actor).bloque()
         }
 }
 
-internal class ConsultasEstadisticas(private val c: Connection, private val actor: Long) {
+internal class ConsultasEstadisticas(private val c: Connection, private val actor: ActorOperacion) {
+    private fun <T> informe(sql: String, vararg args: Any?, convertir: (ResultSet) -> T): List<T> =
+        c.filasOperacion(sql, actor.version, actor.id, *args, convertir = convertir)
+
     fun periodo(f: FiltrosEstadisticos, seisMeses: Boolean = false): PeriodoEstadistico {
         val civil = f.civiles
         return when {
-            civil != null -> c.consultar007("SELECT * FROM public.limites_reporte_011(?::date, ?::date)",
-                civil.inicio, civil.fin, mapear = ::mapearPeriodo).single()
-            seisMeses && f.periodo.desde == null -> c.consultar007(
-                "SELECT * FROM public.limites_ultimos_seis_meses_011(transaction_timestamp())", mapear = ::mapearPeriodo).single()
+            civil != null -> c.filasOperacion("SELECT * FROM ecosuma_estadisticas.limites_reporte_011(?::date, ?::date)",
+                civil.inicio, civil.fin, convertir = ::mapearPeriodo).single()
+            seisMeses && f.periodo.desde == null -> c.filasOperacion(
+                "SELECT * FROM ecosuma_estadisticas.limites_ultimos_seis_meses_011(transaction_timestamp())",
+                convertir = ::mapearPeriodo).single()
             else -> f.periodo
         }
     }
 
+    fun meses(p: PeriodoEstadistico): List<String> =
+        c.filasOperacion("""
+            SELECT to_char(periodo_inicio AT TIME ZONE 'America/Mexico_City', 'YYYY-MM') AS mes
+            FROM ecosuma_estadisticas.periodos_estadisticos_011(?, ?, 'MES')
+            ORDER BY periodo_inicio
+            """.trimIndent(), p.desde, p.hasta) { it.getString("mes") }
+
     fun reciclaje(p: PeriodoEstadistico, f: FiltrosEstadisticos, eje: String, dimension: String) =
-        c.consultar007("SELECT * FROM public.reportar_reciclaje_011(?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)",
-            actor, p.desde, p.hasta, eje, dimension, f.centro, f.material, f.filtroColonia, f.colonia, f.estado) { it.reciclaje() }
+        informe("""
+            SELECT * FROM ecosuma_estadisticas.reportar_reciclaje_011(
+                ?, ?, ?::timestamptz, ?::timestamptz, ?, ?, ?::bigint, ?::bigint, ?, ?::text, ?::text)
+            """.trimIndent(), p.desde, p.hasta, eje, dimension, f.centro, f.material, f.filtroColonia, f.colonia, f.estado) {
+            it.reciclaje()
+        }
 
     fun donaciones(p: PeriodoEstadistico, f: FiltrosEstadisticos, eje: String, dimension: String) =
-        c.consultar007("SELECT * FROM public.reportar_donaciones_011(?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)",
-            actor, p.desde, p.hasta, eje, dimension, f.centro, f.tipo, f.campana, f.estado) { it.donaciones() }
+        informe("""
+            SELECT * FROM ecosuma_estadisticas.reportar_donaciones_011(
+                ?, ?, ?::timestamptz, ?::timestamptz, ?, ?, ?::bigint, ?::bigint, ?::bigint, ?::text)
+            """.trimIndent(), p.desde, p.hasta, eje, dimension, f.centro, f.tipo, f.campana, f.estado) { it.donaciones() }
 
     fun puntos(p: PeriodoEstadistico) =
-        c.consultar007("SELECT * FROM public.resumen_ecopuntos_011(?, ?, ?, NULL)",
-            actor, p.desde, p.hasta) { it.ecoPuntos() }
+        informe("SELECT * FROM ecosuma_estadisticas.resumen_ecopuntos_011(?, ?, ?, ?)",
+            p.desde, p.hasta) { it.ecoPuntos() }
 
     fun canjes(p: PeriodoEstadistico, f: FiltrosEstadisticos, eje: String, porBeneficio: Boolean) =
-        c.consultar007("SELECT * FROM public.reportar_canjes_011(?, ?, ?, ?, NULL, ?, ?, ?)",
-            actor, p.desde, p.hasta, eje, f.beneficio, f.estado, porBeneficio) { it.canjes() }
+        informe("""
+            SELECT * FROM ecosuma_estadisticas.reportar_canjes_011(
+                ?, ?, ?::timestamptz, ?::timestamptz, ?, ?::bigint, ?::text, ?)
+            """.trimIndent(), p.desde, p.hasta, eje, f.beneficio, f.estado, porBeneficio) { it.canjes() }
 
-    fun catalogos() = c.consultar007("SELECT * FROM public.resumen_catalogos_011(?)", actor) { it.catalogos() }
+    fun catalogos() = informe("SELECT * FROM ecosuma_estadisticas.resumen_catalogos_011(?, ?)") { it.catalogos() }
 
     fun materiales(centro: Long?) =
-        c.consultar007("SELECT * FROM public.listar_materiales_acopio_011(?, ?)", actor, centro) { it.materiales() }
+        informe("SELECT * FROM ecosuma_estadisticas.listar_materiales_acopio_011(?, ?, ?::bigint)", centro) { it.materiales() }
 
     fun campanas(centro: Long?) =
-        c.consultar007("SELECT * FROM public.listar_campanas_acopio_011(?, ?)", actor, centro) { it.campanas() }
+        informe("SELECT * FROM ecosuma_estadisticas.listar_campanas_acopio_011(?, ?, ?::bigint)", centro) { it.campanas() }
 
     fun publicaciones(p: PeriodoEstadistico, f: FiltrosEstadisticos, dominio: String, eje: String) =
-        c.consultar007("SELECT * FROM public.reportar_publicaciones_011(?, ?, ?, ?, ?, ?, ?, ?)",
-            actor, dominio, p.desde, p.hasta, eje, f.centro, f.estado, f.campana) { it.publicaciones() }
+        informe("""
+            SELECT * FROM ecosuma_estadisticas.reportar_publicaciones_011(
+                ?, ?, ?, ?::timestamptz, ?::timestamptz, ?, ?::bigint, ?::text, ?::bigint)
+            """.trimIndent(), dominio, p.desde, p.hasta, eje, f.centro, f.estado, f.campana) { it.publicaciones() }
 
     fun serie(p: PeriodoEstadistico, f: FiltrosEstadisticos, dominio: String, grano: String, eje: String) =
-        c.consultar007("SELECT * FROM public.serie_estadistica_011(?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)",
-            actor, dominio, p.desde, p.hasta, grano, eje, f.centro, f.material, f.filtroColonia,
+        informe("""
+            SELECT * FROM ecosuma_estadisticas.serie_estadistica_011(
+                ?, ?, ?, ?, ?, ?, ?, ?::bigint, ?::bigint, ?, ?::text, ?::bigint, ?::bigint, ?::text)
+            """.trimIndent(), dominio, p.desde, p.hasta, grano, eje, f.centro, f.material, f.filtroColonia,
             f.colonia, f.tipo, f.campana, f.estado) { it.serie() }
 
     fun unidadDesconocida(p: PeriodoEstadistico, f: FiltrosEstadisticos, eje: String, antes: Long?, limite: Int) =
-        c.consultar007("SELECT * FROM public.listar_reciclaje_unidad_desconocida_011a(?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)",
-            actor, p.desde, p.hasta, eje, f.centro, f.material, f.filtroColonia, f.colonia, f.estado,
+        informe("""
+            SELECT * FROM ecosuma_estadisticas.listar_reciclaje_unidad_desconocida_011a(
+                ?, ?, ?::timestamptz, ?::timestamptz, ?, ?::bigint, ?::bigint, ?, ?::text, ?::text, ?::bigint, ?)
+            """.trimIndent(), p.desde, p.hasta, eje, f.centro, f.material, f.filtroColonia, f.colonia, f.estado,
             antes, limite) { it.unidadDesconocida() }
+
+    fun actividadLegada(p: PeriodoEstadistico): List<ActividadMensualDto> {
+        val acumulados = meses(p).associateWith { ActividadMes() }
+        val limite = 100
+        var antes: Long? = null
+        // La serie 011a no proyecta los puntos acreditados por fecha de registro.
+        do {
+            val filas = c.filasOperacion("""
+                SELECT id_registro,
+                    CASE WHEN fecha_registro >= ? AND fecha_registro < ?
+                         THEN to_char(fecha_registro AT TIME ZONE 'America/Mexico_City', 'YYYY-MM') END AS mes,
+                    cantidad, unidad_medida_registro, puntos_obtenidos
+                FROM ecosuma_estadisticas.historial_reciclaje_propio(?, ?, NULL::bigint, 'VALIDADO', ?::bigint, ?)
+                ORDER BY id_registro DESC
+                """.trimIndent(), p.desde, p.hasta, actor.id, actor.version, antes, limite) {
+                acumulados[it.getString("mes")]?.apply {
+                    if (it.getString("unidad_medida_registro") == "kg") kg += it.getBigDecimal("cantidad")
+                    puntos += it.getBigDecimal("puntos_obtenidos") ?: BigDecimal.ZERO
+                    entregas++
+                }
+                it.getLong("id_registro")
+            }
+            antes = filas.lastOrNull()
+        } while (filas.size == limite)
+        return acumulados.map { (mes, datos) ->
+            ActividadMensualDto(mes, datos.kg.numeroEstadistico(), datos.entregas, datos.puntos.numeroEstadistico())
+        }
+    }
+
+    private class ActividadMes(
+        var kg: BigDecimal = BigDecimal.ZERO, var puntos: BigDecimal = BigDecimal.ZERO, var entregas: Long = 0
+    )
 
     fun dashboard(rol: Role): DashboardEstadisticas {
         val f = FiltrosEstadisticos()

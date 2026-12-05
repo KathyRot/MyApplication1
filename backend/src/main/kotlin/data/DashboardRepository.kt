@@ -1,9 +1,6 @@
 
 package com.ecosuma.data
 
-import com.ecosuma.database.DatabaseFactory
-import com.ecosuma.notifications.conexion007
-import java.sql.Connection
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -43,240 +40,42 @@ data class DashboardCiudadanoDto(
     val materialesReciclados: List<MaterialDashboardDto>
 )
 
-class DashboardRepository(private val conectar: () -> Connection = DatabaseFactory::getConnection) {
-
-    suspend fun obtenerDashboard(
-        usuarioId: Long
-    ): DashboardCiudadanoDto =
-        conexion007(conectar) { connection ->
-            connection.estadisticaLectura {
-
-                val indicadoresSql = """
-                    SELECT
-                        s.disponibles, s.acumulados, s.canjeados_netos,
-                        s.devueltos, s.beneficios_canjeados,
-
-                        (
-                            SELECT COALESCE(SUM(r.cantidad), 0)
-                            FROM public.registros_reciclaje r
-                            WHERE r.id_usuario = ?
-                              AND r.estado = 'VALIDADO'
-                              AND (to_jsonb(r)->>'unidad_medida_registro') = 'kg'
-                        ) AS kg_reciclados,
-
-                        (
-                            SELECT COUNT(*)
-                            FROM public.registros_reciclaje
-                            WHERE id_usuario = ?
-                              AND estado = 'VALIDADO'
-                        ) AS entregas_realizadas
-                    FROM public.consultar_saldo_ecopuntos(?, ?) s
-                """.trimIndent()
-
-                val indicadores = connection
-                    .prepareStatement(indicadoresSql)
-                    .use { statement ->
-
-                        for (i in 1..4) {
-                            statement.setLong(i, usuarioId)
-                        }
-
-                        statement.executeQuery().use { rs ->
-
-                            check(rs.next())
-
-                            IndicadoresDashboardDto(
-                                puntosDisponibles = rs.getBigDecimal("disponibles").numeroEstadistico(),
-                                puntosAcumulados = rs.getBigDecimal("acumulados").numeroEstadistico(),
-                                puntosCanjeados = rs.getBigDecimal("canjeados_netos").numeroEstadistico(),
-                                puntosDevueltos = rs.getBigDecimal("devueltos").numeroEstadistico(),
-
-                                kgReciclados =
-                                    rs.getBigDecimal(
-                                        "kg_reciclados"
-                                    ).numeroEstadistico(),
-
-                                entregasRealizadas =
-                                    rs.getLong(
-                                        "entregas_realizadas"
-                                    ),
-
-                                beneficiosCanjeados =
-                                    rs.getLong(
-                                        "beneficios_canjeados"
-                                    )
-                            )
-                        }
-                    }
-
-                val actividadSql = """
-                    WITH meses AS (
-                        SELECT generate_series(
-                            date_trunc(
-                                'month',
-                                CURRENT_TIMESTAMP AT TIME ZONE
-                                    'America/Mexico_City'
-                            ) - INTERVAL '5 months',
-                            date_trunc(
-                                'month',
-                                CURRENT_TIMESTAMP AT TIME ZONE
-                                    'America/Mexico_City'
-                            ),
-                            INTERVAL '1 month'
-                        ) AS mes
-                    ),
-                    actividad AS (
-                        SELECT
-                            date_trunc(
-                                'month',
-                                r.fecha_registro AT TIME ZONE
-                                    'America/Mexico_City'
-                            ) AS mes,
-
-                            SUM(
-                                CASE
-                                    WHEN (to_jsonb(r)->>'unidad_medida_registro') = 'kg'
-                                    THEN r.cantidad
-                                    ELSE 0
-                                END
-                            ) AS kg,
-
-                            COUNT(*) AS entregas,
-
-                            SUM(r.puntos_obtenidos) AS puntos
-
-                        FROM public.registros_reciclaje r
-
-                        WHERE r.id_usuario = ?
-                          AND r.estado = 'VALIDADO'
-
-                        GROUP BY 1
-                    )
-                    SELECT
-                        TO_CHAR(m.mes, 'YYYY-MM') AS periodo,
-                        COALESCE(a.kg, 0) AS kg,
-                        COALESCE(a.entregas, 0) AS entregas,
-                        COALESCE(a.puntos, 0) AS puntos
-
-                    FROM meses m
-                    LEFT JOIN actividad a
-                        ON a.mes = m.mes
-
-                    ORDER BY m.mes
-                """.trimIndent()
-
-                val actividadMensual = connection
-                    .prepareStatement(actividadSql)
-                    .use { statement ->
-
-                        statement.setLong(1, usuarioId)
-
-                        statement.executeQuery().use { rs ->
-
-                            buildList {
-
-                                while (rs.next()) {
-
-                                    add(
-                                        ActividadMensualDto(
-                                            periodo =
-                                                rs.getString(
-                                                    "periodo"
-                                                ),
-
-                                            kgReciclados =
-                                                rs.getBigDecimal(
-                                                    "kg"
-                                                ).numeroEstadistico(),
-
-                                            entregas =
-                                                rs.getLong(
-                                                    "entregas"
-                                                ),
-
-                                            puntos = rs.getBigDecimal("puntos").numeroEstadistico()
-                                        )
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                val materialesSql = """
-                    SELECT
-                        m.id_material,
-                        m.nombre,
-                        (to_jsonb(r)->>'unidad_medida_registro') AS unidad_medida_registro,
-                        SUM(r.cantidad) FILTER (WHERE to_jsonb(r)->>'unidad_medida_registro' IS NOT NULL) AS cantidad,
-                        COUNT(*) AS entregas
-
-                    FROM public.registros_reciclaje r
-
-                    JOIN public.materiales m
-                        ON m.id_material = r.id_material
-
-                    WHERE r.id_usuario = ?
-                      AND r.estado = 'VALIDADO'
-
-                    GROUP BY
-                        m.id_material,
-                        m.nombre,
-                        (to_jsonb(r)->>'unidad_medida_registro')
-
-                    ORDER BY entregas DESC, m.nombre
-                """.trimIndent()
-
-                val materiales = connection
-                    .prepareStatement(materialesSql)
-                    .use { statement ->
-
-                        statement.setLong(1, usuarioId)
-
-                        statement.executeQuery().use { rs ->
-
-                            buildList {
-
-                                while (rs.next()) {
-
-                                    add(
-                                        MaterialDashboardDto(
-                                            materialId =
-                                                rs.getLong(
-                                                    "id_material"
-                                                ),
-
-                                            material =
-                                                rs.getString(
-                                                    "nombre"
-                                                ),
-
-                                            cantidad =
-                                                rs.getBigDecimal(
-                                                    "cantidad"
-                                                )?.numeroEstadistico(),
-
-                                            unidadMedida =
-                                                rs.getString(
-                                                    "unidad_medida_registro"
-                                                ),
-
-                                            entregas =
-                                                rs.getLong(
-                                                    "entregas"
-                                                )
-                                        )
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                DashboardCiudadanoDto(
-                    usuarioId = usuarioId,
-                    indicadores = indicadores,
-                    actividadMensual = actividadMensual,
-                    materialesReciclados = materiales
-                )
-            }
-        }
+internal class DashboardRepository(private val estadisticas: EstadisticasRepository = EstadisticasRepository()) {
+    suspend fun obtenerDashboard(actor: ActorOperacion): DashboardCiudadanoDto = estadisticas.leer(actor) {
+        val periodoMensual = periodo(FiltrosEstadisticos(), seisMeses = true)
+        val saldo = puntos(periodoMensual).single { it.ambito == "ACTUAL" }
+        val validadas = FiltrosEstadisticos(estado = "VALIDADO")
+        val historial = PeriodoEstadistico()
+        val total = reciclaje(historial, validadas, "REGISTRO", "TOTAL").single()
+        val confirmados = canjes(historial, FiltrosEstadisticos(estado = "CONFIRMADO"), "SOLICITUD", false)
+            .single().confirmados
+        val materiales = reciclaje(historial, validadas, "REGISTRO", "MATERIAL").map { material ->
+            MaterialDashboardDto(
+                materialId = requireNotNull(material.idMaterial),
+                material = requireNotNull(material.material),
+                cantidad = when (material.unidadCatalogo) {
+                    "kg" -> material.kg
+                    "pieza" -> material.piezas
+                    else -> null
+                },
+                unidadMedida = material.unidadCatalogo,
+                entregas = material.validadas
+            )
+        }.sortedWith(compareByDescending<MaterialDashboardDto> { it.entregas }.thenBy { it.material }
+            .thenBy { it.unidadMedida == null }.thenBy { it.unidadMedida })
+        DashboardCiudadanoDto(
+            usuarioId = actor.id,
+            indicadores = IndicadoresDashboardDto(
+                puntosDisponibles = requireNotNull(saldo.disponibles),
+                puntosAcumulados = saldo.acumulados,
+                kgReciclados = total.kg,
+                entregasRealizadas = total.validadas,
+                beneficiosCanjeados = confirmados,
+                puntosCanjeados = saldo.utilizadosNetos,
+                puntosDevueltos = saldo.devueltos
+            ),
+            actividadMensual = actividadLegada(periodoMensual),
+            materialesReciclados = materiales
+        )
+    }
 }

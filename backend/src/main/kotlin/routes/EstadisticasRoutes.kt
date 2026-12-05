@@ -138,7 +138,7 @@ private fun Route.estadisticas(repo: EstadisticasRepository, rol: Role) {
 
 private suspend inline fun <reified T : Any> ApplicationCall.leer(
     repo: EstadisticasRepository, rol: Role, crossinline bloque: ConsultasEstadisticas.() -> T
-) = operacion007(rol) { s -> respond(repo.leer(s, rol) { bloque() }) }
+) = operacion007(rol) { s -> respond(repo.leer(ActorOperacion(s.usuario, s.version)) { bloque() }) }
 
 private fun ApplicationCall.exigirParametros(admitidos: Set<String>) {
     // Estos filtros nunca deciden la identidad autenticada.

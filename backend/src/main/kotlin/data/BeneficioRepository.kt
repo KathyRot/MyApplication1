@@ -90,9 +90,14 @@ internal class BeneficioRepository(private val jdbc: SecurityJdbc = SecurityJdbc
             actor.id, id, motivo, actor.version, convertir = ::canje).single()
 
     suspend fun obtenerHistorialCanjes(
-        actor: ActorOperacion, usuario: Long, estado: String?, fecha: OffsetDateTime?, antes: Long?, limite: Int
-    ) = jdbc.operacion("SELECT * FROM ecosuma_operacion.listar_canjes(?, ?, ?, ?::text, ?::timestamptz, ?::bigint, ?)",
-        actor.id, actor.version, usuario, estado, fecha, antes, limite, convertir = ::canje)
+        actor: ActorOperacion, usuario: Long?, estado: String?, fecha: OffsetDateTime?, antes: Long?, limite: Int
+    ) = if (usuario == null) {
+        jdbc.operacion("SELECT * FROM ecosuma_estadisticas.historial_canjes_propio(?, ?, ?::text, ?::timestamptz, ?::bigint, ?)",
+            actor.id, actor.version, estado, fecha, antes, limite, convertir = ::canje)
+    } else {
+        jdbc.operacion("SELECT * FROM ecosuma_operacion.listar_canjes(?, ?, ?, ?::text, ?::timestamptz, ?::bigint, ?)",
+            actor.id, actor.version, usuario, estado, fecha, antes, limite, convertir = ::canje)
+    }
 
     suspend fun buscarCanje(actor: ActorOperacion, id: Long): CanjeCiudadanoDto? =
         jdbc.operacion("SELECT * FROM ecosuma_operacion.obtener_canje(?, ?, ?)",
@@ -108,15 +113,20 @@ internal class BeneficioRepository(private val jdbc: SecurityJdbc = SecurityJdbc
             )
         }.single()
 
-    suspend fun movimientos(actor: ActorOperacion, titular: Long, fecha: OffsetDateTime?, antes: Long?, limite: Int) =
-        jdbc.operacion("SELECT * FROM ecosuma_operacion.listar_movimientos_ecopuntos(?, ?, ?, ?::timestamptz, ?::bigint, ?)",
-            actor.id, actor.version, titular, fecha, antes, limite) {
-            MovimientoEcoPuntosDto(
-                it.getLong("id_movimiento"), (it.getObject("id_registro") as Number?)?.toLong(),
-                (it.getObject("id_canje") as Number?)?.toLong(), it.getString("tipo"),
-                JsonPrimitive(it.getBigDecimal("puntos")), requireNotNull(it.fecha("fecha_movimiento"))
-            )
+    suspend fun movimientos(actor: ActorOperacion, titular: Long?, fecha: OffsetDateTime?, antes: Long?, limite: Int) =
+        if (titular == null) {
+            jdbc.operacion("SELECT * FROM ecosuma_estadisticas.movimientos_ecopuntos_propios(?, ?, ?::timestamptz, ?::bigint, ?)",
+                actor.id, actor.version, fecha, antes, limite, convertir = ::movimiento)
+        } else {
+            jdbc.operacion("SELECT * FROM ecosuma_operacion.listar_movimientos_ecopuntos(?, ?, ?, ?::timestamptz, ?::bigint, ?)",
+                actor.id, actor.version, titular, fecha, antes, limite, convertir = ::movimiento)
         }
+
+    private fun movimiento(rs: ResultSet) = MovimientoEcoPuntosDto(
+        rs.getLong("id_movimiento"), (rs.getObject("id_registro") as Number?)?.toLong(),
+        (rs.getObject("id_canje") as Number?)?.toLong(), rs.getString("tipo"),
+        JsonPrimitive(rs.getBigDecimal("puntos")), requireNotNull(rs.fecha("fecha_movimiento"))
+    )
 
     private fun beneficio(rs: ResultSet): BeneficioDto {
         val activo = rs.getBoolean("activo")
