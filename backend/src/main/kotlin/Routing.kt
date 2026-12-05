@@ -1,6 +1,7 @@
 package com.ecosuma
 
 import com.ecosuma.data.programarVencimientoCanjes
+import com.ecosuma.data.programarRecordatoriosCampanas
 import com.ecosuma.database.DatabaseFactory
 import com.ecosuma.email.RecoveryEmailQueue
 import com.ecosuma.notifications.notificacionesHabilitadas
@@ -8,11 +9,13 @@ import com.ecosuma.notifications.programarNotificaciones
 import com.ecosuma.routes.authRoutes
 import com.ecosuma.routes.beneficioRoutes
 import com.ecosuma.routes.centroAcopioRoutes
+import com.ecosuma.routes.donacionRoutes
 import com.ecosuma.routes.materialRoutes
 import com.ecosuma.routes.miCentroRoutes
 import com.ecosuma.routes.notificationRoutes
 import com.ecosuma.routes.operacionesWebRoutes
 import com.ecosuma.routes.perfilRoutes
+import com.ecosuma.routes.programasAmbientalesRoutes
 import com.ecosuma.routes.recoveryRoutes
 import com.ecosuma.routes.registroReciclajeRoutes
 import com.ecosuma.security.JwtService
@@ -26,6 +29,11 @@ import io.ktor.server.routing.routing
 fun Application.configureRouting() {
     val postgresEnabled = System.getenv("ECOSUMA_DB_ENABLED") == "true"
     val notificaciones = postgresEnabled && notificacionesHabilitadas()
+    val programas = System.getenv("ECOSUMA_PROGRAMAS_ENABLED") == "true"
+    val donaciones = System.getenv("ECOSUMA_DONACIONES_ENABLED") == "true"
+    check(!(programas || donaciones) || notificaciones) {
+        "Los programas ambientales y las donaciones requieren PostgreSQL y notificaciones"
+    }
 
     val recoveryEmailQueue = if (postgresEnabled) {
         JwtService.verifier()
@@ -33,6 +41,7 @@ fun Application.configureRouting() {
         monitor.subscribe(ApplicationStopped) { DatabaseFactory.close() }
         programarVencimientoCanjes()
         if (notificaciones) programarNotificaciones()
+        if (programas) programarRecordatoriosCampanas()
         RecoveryEmailQueue(this).also { queue ->
             monitor.subscribe(ApplicationStopping) { queue.cerrar() }
         }
@@ -50,6 +59,8 @@ fun Application.configureRouting() {
             registroReciclajeRoutes()
             beneficioRoutes()
             if (notificaciones) notificationRoutes()
+            if (programas) programasAmbientalesRoutes()
+            if (donaciones) donacionRoutes()
         }
 
         get("/") {

@@ -1,6 +1,9 @@
 package com.ecosuma
 
 import com.ecosuma.data.ProgramasAmbientalesRepository
+import com.ecosuma.data.RecordatoriosCampanasRepository
+import com.ecosuma.database.JdbcPool
+import com.ecosuma.database.SecurityJdbc
 import com.ecosuma.data.procesarLoteCampanas
 import com.ecosuma.data.PostgresUser
 import com.ecosuma.models.Role
@@ -32,12 +35,12 @@ class ProgramasAmbientalesTest {
         configurar(repo { sql, args ->
             when {
                 "listar_talleres_visibles" in sql -> {
-                    assertEquals(listOf(1L, inicio, 8L, 10), args)
+                    assertEquals(listOf(41L, 1L, inicio, 8L, 10), args)
                     listOf(datosTaller() + ("vigencia" to "CANCELADO"))
                 }
                 "obtener_taller_visible" in sql -> throw SQLException("Taller no visible", "P0002")
                 "listar_centros_campana" in sql -> {
-                    assertEquals(listOf(1L, 20L), args)
+                    assertEquals(listOf(41L, 1L, 20L), args)
                     listOf(mapOf("id_centro" to 5L, "nombre" to "Centro", "participacion_activa" to true,
                         "centro_activo" to true))
                 }
@@ -72,10 +75,11 @@ class ProgramasAmbientalesTest {
         var alta = true
         configurar(repo { sql, args ->
             if ("crear_taller" !in sql) error(sql)
+            assertEquals(listOf(41L, 2L), args.take(2))
             assertEquals(clave, args.last())
-            assertEquals(inicio, args[6])
-            assertEquals(fin, args[7])
-            assertEquals("https://forms.gle/Ab123", args[9])
+            assertEquals(inicio, args[7])
+            assertEquals(fin, args[8])
+            assertEquals("https://forms.gle/Ab123", args[10])
             listOf(datosTaller() + mapOf("estado" to "BORRADOR", "fecha_publicacion" to null,
                 "aplicado" to alta.also { alta = false }))
         })
@@ -93,7 +97,7 @@ class ProgramasAmbientalesTest {
         assertEquals(HttpStatusCode.BadRequest, alta(datos.replace("https://example.org", "http://example.org")).status)
         assertEquals(HttpStatusCode.Created, alta(datos).status)
         assertEquals(HttpStatusCode.OK, alta(datos).status)
-        assertEquals(2, operaciones.count { it == "repeatable" })
+        assertEquals(listOf("commit", "commit"), operaciones)
     }
 
     @Test
@@ -104,23 +108,22 @@ class ProgramasAmbientalesTest {
         configurar(repo { sql, args ->
             when {
                 "publicar_taller" in sql -> {
-                    if (args[2] == 99L) throw SQLException("revisión", "P0802")
-                    if (args[2] == 98L) throw SQLException("datos", "P0803")
-                    listOf(datosTaller() + mapOf("aplicado" to aplicado,
-                        "tipo_notificacion" to "NUEVO_TALLER", "clave_evento" to "NUEVO_TALLER:8", "fecha_evento" to inicio))
+                    assertEquals(listOf(41L, 2L, 8L), args.take(3))
+                    if (args[3] == 99L) throw SQLException("revisión", "P0802")
+                    if (args[3] == 98L) throw SQLException("datos", "P0803")
+                    if (fallo) throw SQLException("falló la difusión de la fachada", "40001")
+                    if (aplicado) avisos += 2
+                    listOf(datosTaller() + mapOf("aplicado" to aplicado, "url_inscripcion" to "https://forms.gle/Ab123"))
                 }
                 "vincular_anuncio_taller" in sql -> {
-                    if (args[3] == 31L) throw SQLException("anuncio", "P0904")
-                    assertEquals(listOf(2L, 8L, 2L, 30L), args)
+                    if (args[4] == 31L) throw SQLException("anuncio", "P0804")
+                    assertEquals(listOf(41L, 2L, 8L, 2L, 30L), args)
                     listOf(datosTaller() + mapOf("aplicado" to true, "id_anuncio" to 30L))
                 }
-                "listar_destinatarios_taller" in sql -> listOf(mapOf(1 to 19L), mapOf(1 to 20L))
-                "crear_notificacion" in sql -> {
-                    assertEquals(listOf("talleres", "ecosuma_eventos", 8L, "NUEVO_TALLER:8", inicio, true),
-                        args.drop(4))
-                    if (fallo) throw SQLException("temporal", "40001")
-                    avisos++
-                    listOf(mapOf(1 to 1))
+                "cancelar_taller" in sql -> {
+                    assertEquals(listOf(41L, 2L, 8L, 2L, "Clima", null), args)
+                    listOf(datosTaller() + mapOf("aplicado" to true, "estado" to "CANCELADO",
+                        "motivo_cancelacion" to "Clima", "fecha_cancelacion" to inicio))
                 }
                 else -> error(sql)
             }
@@ -134,18 +137,23 @@ class ProgramasAmbientalesTest {
         assertEquals(HttpStatusCode.Conflict, put("publicar", """{"revisionEsperada":99}""").status)
         assertEquals(HttpStatusCode.UnprocessableEntity, put("publicar", """{"revisionEsperada":98}""").status)
         fallo = true
+        val antesDelFallo = operaciones.size
         assertEquals(HttpStatusCode.ServiceUnavailable, put("publicar", """{"revisionEsperada":1}""").status)
-        assertEquals("rollback", operaciones.last())
+        assertEquals(List(3) { "rollback" }, operaciones.drop(antesDelFallo))
         fallo = false
         val publicada = put("publicar", """{"revisionEsperada":1}""")
         assertEquals(HttpStatusCode.OK, publicada.status)
         assertTrue(publicada.bodyAsText().contains("EN_CURSO"))
+        assertTrue(publicada.bodyAsText().contains("https://forms.gle/Ab123"))
         assertEquals("commit", operaciones.last())
         aplicado = false
         assertEquals(HttpStatusCode.OK, put("publicar", """{"revisionEsperada":1}""").status)
         assertEquals(2, avisos)
         assertEquals(HttpStatusCode.OK, put("anuncio", """{"revisionEsperada":2,"idAnuncio":30}""").status)
         assertEquals(HttpStatusCode.Conflict, put("anuncio", """{"revisionEsperada":2,"idAnuncio":31}""").status)
+        val cancelado = put("cancelar", """{"revisionEsperada":2,"motivo":"Clima"}""")
+        assertEquals(HttpStatusCode.OK, cancelado.status)
+        assertTrue(cancelado.bodyAsText().contains("CANCELADO"))
     }
 
     @Test
@@ -153,19 +161,13 @@ class ProgramasAmbientalesTest {
         configurar(repo { sql, args ->
             when {
                 "asignar_centro_a_campana" in sql -> {
-                    assertEquals(listOf(2L, 20L, 2L, 5L), args)
+                    assertEquals(listOf(41L, 2L, 20L, 2L, 5L), args)
                     listOf(datosCampana() + mapOf("centro" to 5L, "centro_asignado" to true,
                         "fecha_asignacion" to inicio, "actor_centro" to 2L, "aplicado" to true,
                         "tipo_notificacion" to "CAMPANA_MODIFICADA_CANCELADA",
                         "clave_evento" to "CAMPANA_MODIFICADA_CANCELADA:20:3", "fecha_evento" to inicio))
                 }
                 "desactivar_centro_de_campana" in sql -> throw SQLException("último centro", "P0906")
-                "listar_destinatarios_campana" in sql -> listOf(mapOf(1 to 1L))
-                "crear_notificacion" in sql -> {
-                    assertEquals("CAMPANA_MODIFICADA_CANCELADA", args[1])
-                    assertEquals("campanas", args[4])
-                    listOf(mapOf(1 to 1))
-                }
                 else -> error(sql)
             }
         })
@@ -186,17 +188,17 @@ class ProgramasAmbientalesTest {
         configurar(repo { sql, args ->
             when {
                 "listar_campanas_gestion" in sql -> {
-                    assertEquals(listOf(2L, "PUBLICADA", fin, 21L, 20), args)
+                    assertEquals(listOf(41L, 2L, "PUBLICADA", fin, 21L, 20), args)
                     listOf(datosCampana() + ("ahora" to fin))
                 }
                 "listar_auditoria_campana" in sql -> {
-                    assertEquals(listOf<Any>(2L, 20L, 5L, 20), args)
+                    assertEquals(listOf<Any>(41L, 2L, 20L, 5L, 20), args)
                     listOf(mapOf("revision" to 4L, "id_administrador_actor" to 2L,
                         "operacion" to "CANCELACION", "fecha_operacion" to inicio, "datos_anteriores" to "{}",
                         "datos_nuevos" to """{"estado":"CANCELADA"}"""))
                 }
                 "cancelar_campana" in sql -> {
-                    assertEquals(listOf(2L, 20L, 3L, "Clima", fin), args)
+                    assertEquals(listOf(41L, 2L, 20L, 3L, "Clima", fin), args)
                     listOf(datosCampana() + mapOf("aplicado" to true, "estado" to "CANCELADA",
                         "fecha_cancelacion" to inicio, "fecha_fin_aviso_cancelacion" to fin))
                 }
@@ -226,10 +228,46 @@ class ProgramasAmbientalesTest {
     }
 
     @Test
+    fun consultasDeCampanaDeleganAmbitoTerritorialYFecha() = testApplication {
+        configurar(repo { sql, args ->
+            when {
+                "listar_campanas_por_centro" in sql -> {
+                    assertEquals(listOf<Any?>(3L, 41L, 5L, inicio, 20L, 3), args)
+                    listOf(datosCampana() + ("vigencia" to "VIGENTE"))
+                }
+                "verificar_elegibilidad_donacion_campana" in sql -> {
+                    assertEquals(listOf(3L, 41L, 20L, 6L), args)
+                    throw SQLException("centro fuera de ámbito", "42501")
+                }
+                else -> error(sql)
+            }
+        })
+        val ruta = "/api/web/acopio/campanas"
+        assertEquals(HttpStatusCode.Forbidden, client.get("$ruta/por-centro?idCentro=5") {
+            bearerAuth(token(Role.ADMINISTRADOR))
+        }.status)
+        assertEquals(HttpStatusCode.BadRequest, client.get("$ruta/por-centro?idCentro=5&despuesDeId=20") {
+            bearerAuth(token(Role.ACOPIO))
+        }.status)
+        val pagina = client.get("$ruta/por-centro") {
+            bearerAuth(token(Role.ACOPIO))
+            parameter("idCentro", 5)
+            parameter("despuesDeId", 20)
+            parameter("despuesDeInicio", inicio.toString())
+            parameter("limite", 3)
+        }
+        assertEquals(HttpStatusCode.OK, pagina.status)
+        assertTrue(pagina.bodyAsText().contains("VIGENTE"))
+        assertEquals(HttpStatusCode.Forbidden, client.get("$ruta/20/elegibilidad-donacion?idCentro=6") {
+            bearerAuth(token(Role.ACOPIO))
+        }.status)
+    }
+
+    @Test
     fun trabajadorConservaFinYNoRepiteDifusionAlRevisarCandidatoObsoleto() = runBlocking {
         var aplicado = true
         var avisos = 0
-        val repo = repo { sql, args ->
+        val repo = RecordatoriosCampanasRepository(jdbc(JdbcPool.WORKER) { sql, args ->
             when {
                 "listar_recordatorios_campana_pendientes" in sql -> {
                     assertEquals(listOf(50), args)
@@ -237,24 +275,17 @@ class ProgramasAmbientalesTest {
                 }
                 "procesar_recordatorio_campana" in sql -> {
                     assertEquals(listOf(20L, fin), args)
-                    listOf(mapOf("aplicado" to aplicado, "tipo_notificacion" to "CAMPANA_PROXIMA_FINALIZAR",
-                        "clave_evento" to "CAMPANA_PROXIMA_FINALIZAR:20:20261210T153000.000000", "fecha_evento" to inicio.plusDays(2)))
-                }
-                "listar_destinatarios_recordatorio_campana()" in sql -> listOf(mapOf(1 to 1L))
-                "crear_notificacion" in sql -> {
-                    assertEquals(inicio.plusDays(2), args[8])
-                    assertTrue((args[7] as String).endsWith("20261210T153000.000000"))
-                    avisos++
-                    listOf(mapOf(1 to 1))
+                    if (aplicado) avisos++
+                    listOf(mapOf("aplicado" to aplicado))
                 }
                 else -> error(sql)
             }
-        }
+        })
         procesarLoteCampanas(repo) { error(it.orEmpty()) }
         aplicado = false
         procesarLoteCampanas(repo) { error(it.orEmpty()) }
         assertEquals(1, avisos)
-        assertEquals(listOf("repeatable", "commit", "repeatable", "commit"), operaciones)
+        assertEquals(List(4) { "commit" }, operaciones)
     }
 
     private fun datosTaller(): Map<Any, Any?> = mapOf("id_taller" to 8L, "titulo" to "Taller",
@@ -265,7 +296,7 @@ class ProgramasAmbientalesTest {
     private fun datosCampana(): Map<Any, Any?> = datosTaller() + mapOf("id_campana" to 20L, "titulo" to "Campaña",
         "objetivo_ambiental" to "Reutilizar", "admite_donaciones" to true, "estado" to "PUBLICADA", "revision" to 3L)
 
-    private fun token(rol: Role = Role.CIUDADANO, version: Long = 1) =
+    private fun token(rol: Role = Role.CIUDADANO, version: Long = 41) =
         JwtService.generateToken(id(rol), rol, version)
 
     private fun id(rol: Role) = when (rol) {
@@ -284,30 +315,37 @@ class ProgramasAmbientalesTest {
                     2L -> Role.ADMINISTRADOR
                     else -> Role.ACOPIO
                 }
-                PostgresUser(id, "Prueba", "Local", "test@example.invalid", "", rol, null, inicio, true, 1)
+                PostgresUser(id, "Prueba", "Local", "test@example.invalid", "", rol, null, inicio, true, 41)
             }
             routing { programasAmbientalesRoutes(repo) }
         }
     }
 
     private fun repo(responder: (String, List<Any?>) -> List<Map<Any, Any?>>): ProgramasAmbientalesRepository =
-        ProgramasAmbientalesRepository {
+        ProgramasAmbientalesRepository(jdbc(JdbcPool.API, responder))
+
+    private fun jdbc(poolEsperado: JdbcPool, responder: (String, List<Any?>) -> List<Map<Any, Any?>>) =
+        SecurityJdbc { pool ->
+            assertEquals(poolEsperado, pool)
+            val esquema = if (pool == JdbcPool.API) "ecosuma_operacion" else "ecosuma_worker"
+            var transaccion = false
             proxy<Connection> { accion, args ->
                 when (accion) {
-                    "setTransactionIsolation" -> {
-                        assertEquals(Connection.TRANSACTION_REPEATABLE_READ, args[0])
-                        operaciones.add("repeatable")
-                        null
-                    }
-                    "commit", "rollback" -> { operaciones.add(accion); null }
+                    "setAutoCommit" -> { transaccion = args[0] == false; null }
+                    "commit", "rollback" -> { assertTrue(transaccion); operaciones.add(accion); null }
                     "prepareStatement" -> {
                         val sql = args[0] as String
+                        assertTrue("FROM $esquema." in sql, sql)
+                        assertFalse("public." in sql, sql)
+                        if (pool == JdbcPool.WORKER) assertTrue(transaccion)
                         val params = sortedMapOf<Int, Any?>()
                         proxy<PreparedStatement> { op, datos ->
                             when (op) {
                                 "setObject" -> { params[datos[0] as Int] = datos[1]; null }
-                                "executeQuery" -> filas(if ("FROM public.usuarios" in sql) listOf(mapOf(1 to 1L))
-                                    else responder(sql, params.values.toList()))
+                                "executeQuery" -> {
+                                    assertEquals(sql.count { it == '?' }, params.size)
+                                    filas(responder(sql, params.values.toList()))
+                                }
                                 else -> null
                             }
                         }

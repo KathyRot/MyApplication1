@@ -6,12 +6,14 @@ import com.ecosuma.models.Role
 import com.ecosuma.models.TallerRequest
 import com.ecosuma.notifications.validar007
 import com.ecosuma.notifications.uuid007
+import com.ecosuma.notifications.SesionNotificaciones
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.auth.authenticate
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
 import io.ktor.server.routing.*
+import java.time.OffsetDateTime
 import kotlinx.serialization.Serializable
 
 @Serializable private data class AltaPrograma<R>(val claveIdempotencia: String, val datos: R)
@@ -27,6 +29,7 @@ internal fun Route.programasAmbientalesRoutes(repo: ProgramasAmbientalesReposito
         route("/api/talleres") { ciudadano(Talleres, repo) }
         route("/api/campanas") {
             ciudadano(Campanas, repo)
+            consultasPorCentro(repo, Role.CIUDADANO)
             centros(repo, Role.CIUDADANO)
         }
     }
@@ -36,19 +39,19 @@ internal fun Route.programasAmbientalesRoutes(repo: ProgramasAmbientalesReposito
         }
         route("/api/web/admin/campanas") {
             administrar(Campanas, repo) { datos: CampanaRequest -> datos.argumentos(::parsearFecha007) }
+            consultasPorCentro(repo, Role.ADMINISTRADOR)
             centros(repo, Role.ADMINISTRADOR)
             put("/{id}/centros/{idCentro}/asignar") { call.cambiarCentro(repo, true) }
             put("/{id}/centros/{idCentro}/desactivar") { call.cambiarCentro(repo, false) }
         }
+        route("/api/web/acopio/campanas") { consultasPorCentro(repo, Role.ACOPIO) }
     }
 }
 
 private inline fun <reified T : Any> Route.ciudadano(programa: ProgramaAmbiental<T>, repo: ProgramasAmbientalesRepository) {
     get {
         call.operacion007 { actor ->
-            val inicio = call.fecha007("despuesDeInicio")
-            val id = call.filtro007("despuesDeId")?.let(::positivo007)
-            validar007((inicio == null) == (id == null))
+            val (inicio, id) = call.cursorVisible()
             call.respond(repo.visibles(programa, actor, inicio, id, call.limite007()))
         }
     }
@@ -123,8 +126,33 @@ private inline fun <reified T : Any, reified R : Any> Route.administrar(
 
 private fun Route.centros(repo: ProgramasAmbientalesRepository, rol: Role) {
     get("/{id}/centros") {
-        call.operacion007(rol) { call.respond(repo.centros(it, rol, call.id007())) }
+        call.operacion007(rol) { call.respond(repo.centros(it, call.id007())) }
     }
+}
+
+private fun Route.consultasPorCentro(repo: ProgramasAmbientalesRepository, rol: Role) {
+    get("/por-centro") {
+        call.operacion007(rol) { call.campanasPorCentro(repo, it) }
+    }
+    get("/{id}/elegibilidad-donacion") {
+        call.operacion007(rol) {
+            val centro = positivo007(call.filtro007("idCentro"))
+            call.respond(repo.elegibilidad(it, call.id007(), centro))
+        }
+    }
+}
+
+private suspend fun ApplicationCall.campanasPorCentro(repo: ProgramasAmbientalesRepository, s: SesionNotificaciones) {
+    val centro = positivo007(filtro007("idCentro"))
+    val (inicio, id) = cursorVisible()
+    respond(repo.porCentro(s, centro, inicio, id, limite007()))
+}
+
+private fun ApplicationCall.cursorVisible(): Pair<OffsetDateTime?, Long?> {
+    val inicio = fecha007("despuesDeInicio")
+    val id = filtro007("despuesDeId")?.let(::positivo007)
+    validar007((inicio == null) == (id == null))
+    return inicio to id
 }
 
 private suspend fun ApplicationCall.cambiarCentro(repo: ProgramasAmbientalesRepository, asignar: Boolean) {

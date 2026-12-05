@@ -8,8 +8,8 @@ import java.sql.ResultSet
 internal data class ActorOperacion(val id: Long, val version: Long)
 
 internal suspend fun <T> SecurityJdbc.operacion(
-    sql: String, vararg parametros: Any?, convertir: (ResultSet) -> T
-): List<T> = run(JdbcPool.API) { conexion ->
+    sql: String, vararg parametros: Any?, transaction: Boolean = false, convertir: (ResultSet) -> T
+): List<T> = run(JdbcPool.API, transaction) { conexion ->
     conexion.filasOperacion(sql, *parametros, convertir = convertir)
 }
 

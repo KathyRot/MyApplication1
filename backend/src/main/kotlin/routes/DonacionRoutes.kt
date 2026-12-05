@@ -126,7 +126,7 @@ private fun Route.consultas(repo: DonacionRepository, rol: Role) {
             if (incluir && rol != Role.ADMINISTRADOR) {
                 call.respond(HttpStatusCode.Forbidden, AuthMessageResponse(false, "El catálogo inactivo requiere administración"))
             } else {
-                call.respond(repo.tipos(it, rol, incluir))
+                call.respond(repo.tipos(it, incluir))
             }
         }
     }

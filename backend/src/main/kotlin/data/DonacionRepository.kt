@@ -1,17 +1,15 @@
 package com.ecosuma.data
 
-import com.ecosuma.database.DatabaseFactory
+import com.ecosuma.database.JdbcPool
+import com.ecosuma.database.SecurityJdbc
 import com.ecosuma.models.*
-import com.ecosuma.notifications.*
+import com.ecosuma.notifications.SesionNotificaciones
 import java.math.BigDecimal
-import java.sql.Connection
 import java.sql.ResultSet
 import java.sql.SQLException
 import java.time.OffsetDateTime
 import java.util.UUID
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -24,127 +22,102 @@ internal data class FiltrosDonacion(
     val antesDeId: Long?, val limite: Int
 )
 
-internal enum class ResolucionDonacion(val funcion: String, val rol: Role, val evento: TipoNotificacion?) {
-    CONFIRMAR("confirmar_donacion", Role.ACOPIO, TipoNotificacion.DONACION_CONFIRMADA),
-    RECHAZAR("rechazar_donacion", Role.ACOPIO, TipoNotificacion.DONACION_RECHAZADA),
-    CANCELAR("cancelar_donacion", Role.CIUDADANO, null)
+internal enum class ResolucionDonacion(val funcion: String, val rol: Role) {
+    CONFIRMAR("confirmar_donacion", Role.ACOPIO),
+    RECHAZAR("rechazar_donacion", Role.ACOPIO),
+    CANCELAR("cancelar_donacion", Role.CIUDADANO)
 }
 
 internal class ConflictoDonacion(val respuesta: ConflictoDonacionDto) : RuntimeException(respuesta.codigo)
-internal class FalloAvisoDonacion(sqlState: String?) : IllegalStateException("Falló la persistencia del aviso de donación ($sqlState)")
+private class FalloAvisoDonacion : IllegalStateException("Falló la persistencia del aviso de donación")
 
-private val estadosTransitorios = setOf("55P03", "40P01", "40001")
 private val motivosCampana = setOf("CAMPANA_INEXISTENTE", "CAMPANA_NO_PUBLICADA", "DONACIONES_NO_HABILITADAS",
     "PARTICIPACION_INACTIVA", "CENTRO_INACTIVO", "CENTRO_NO_PARTICIPANTE", "CAMPANA_FUERA_DE_VIGENCIA")
 
-internal class DonacionRepository(private val conectar: () -> Connection = DatabaseFactory::getConnection) {
-    suspend fun tipos(s: SesionNotificaciones, rol: Role, incluirInactivos: Boolean) = transaccion(s, rol) { c ->
-        c.consultar007("SELECT * FROM public.listar_tipos_donacion(?, ?) ORDER BY codigo",
-            s.usuario, incluirInactivos, mapear = ::tipo)
-    }
+internal class DonacionRepository(private val jdbc: SecurityJdbc = SecurityJdbc()) {
+    suspend fun tipos(s: SesionNotificaciones, incluirInactivos: Boolean) =
+        operar(s, "SELECT * FROM ecosuma_operacion.listar_tipos_donacion(?, ?, ?) ORDER BY codigo",
+            incluirInactivos, convertir = ::tipo)
 
     suspend fun crearTipo(s: SesionNotificaciones, codigo: String, nombre: String, unidad: UnidadDonacion) =
-        cambiarTipo(s, "SELECT (m.tipo).*, m.aplicado FROM public.crear_tipo_donacion(?, ?, ?, ?) m", codigo, nombre, unidad.name)
+        cambiarTipo(s, "SELECT (m.tipo).*, m.aplicado FROM ecosuma_operacion.crear_tipo_donacion(?, ?, ?, ?, ?) m",
+            codigo, nombre, unidad.name)
 
     suspend fun editarTipo(s: SesionNotificaciones, id: Long, revision: Long, nombre: String, unidad: UnidadDonacion) =
-        cambiarTipo(s, "SELECT (m.tipo).*, m.aplicado FROM public.editar_tipo_donacion(?, ?, ?, ?, ?) m",
+        cambiarTipo(s, "SELECT (m.tipo).*, m.aplicado FROM ecosuma_operacion.editar_tipo_donacion(?, ?, ?, ?, ?, ?) m",
             id, revision, nombre, unidad.name)
 
     suspend fun desactivarTipo(s: SesionNotificaciones, id: Long, revision: Long) =
-        cambiarTipo(s, "SELECT (m.tipo).*, m.aplicado FROM public.desactivar_tipo_donacion(?, ?, ?) m", id, revision)
+        cambiarTipo(s, "SELECT (m.tipo).*, m.aplicado FROM ecosuma_operacion.desactivar_tipo_donacion(?, ?, ?, ?) m",
+            id, revision)
 
     private suspend fun cambiarTipo(s: SesionNotificaciones, sql: String, vararg datos: Any) =
-        transaccion(s, Role.ADMINISTRADOR, escritura = true) { c ->
-            c.consultar007(sql, s.usuario, *datos) { CambioTipoDonacionDto(tipo(it), it.getBoolean("aplicado")) }.single()
-        }
+        operar(s, sql, *datos, escritura = true) { CambioTipoDonacionDto(tipo(it), it.getBoolean("aplicado")) }.single()
 
     suspend fun registrar(s: SesionNotificaciones, rol: Role, ciudadano: Long, datos: AltaDonacionRequest,
                           cantidad: BigDecimal, clave: UUID) =
-        transaccion(s, rol, escritura = true, verificarDespues = true) { c ->
-            // registrar_donacion adquiere SHARE sobre actor y titular en orden por ID.
-            c.consultar007("""
-                SELECT (m.donacion).*, m.aplicado FROM public.registrar_donacion(?, ?, ?, ?, ?, ?, ?, ?) m
-                """.trimIndent(), s.usuario, ciudadano, datos.idTipoDonacion, datos.idCentro, datos.idCampana,
-                datos.descripcion, cantidad, clave) { CambioDonacionDto(donacion(it, rol), it.getBoolean("aplicado")) }.single()
-        }
+        operar(s, """
+            SELECT (m.donacion).*, m.aplicado
+            FROM ecosuma_operacion.registrar_donacion(?, ?, ?, ?, ?, ?::bigint, ?, ?, ?) m
+            """.trimIndent(), ciudadano, datos.idTipoDonacion, datos.idCentro, datos.idCampana,
+            datos.descripcion, cantidad, clave, escritura = true) {
+            CambioDonacionDto(donacion(it, rol), it.getBoolean("aplicado"))
+        }.single()
 
-    suspend fun detalle(s: SesionNotificaciones, rol: Role, id: Long) = transaccion(s, rol) { c ->
-        c.consultar007("SELECT * FROM public.obtener_donacion(?, ?)", s.usuario, id) { donacion(it, rol) }.single()
-    }
+    suspend fun detalle(s: SesionNotificaciones, rol: Role, id: Long) =
+        operar(s, "SELECT * FROM ecosuma_operacion.obtener_donacion(?, ?, ?)", id) { donacion(it, rol) }.single()
 
-    suspend fun listar(s: SesionNotificaciones, rol: Role, f: FiltrosDonacion) = transaccion(s, rol) { c ->
-        c.consultar007("""
-            SELECT * FROM public.listar_donaciones(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    suspend fun listar(s: SesionNotificaciones, rol: Role, f: FiltrosDonacion) =
+        operar(s, """
+            SELECT * FROM ecosuma_operacion.listar_donaciones(?, ?, ?::text, ?::bigint, ?::bigint, ?::bigint,
+                ?::timestamptz, ?::timestamptz, ?::timestamptz, ?::bigint, ?)
             ORDER BY fecha_registro DESC, id_donacion DESC
-            """.trimIndent(), s.usuario, f.estado?.name, f.centro, f.tipo, f.campana, f.desde, f.hasta,
+            """.trimIndent(), f.estado?.name, f.centro, f.tipo, f.campana, f.desde, f.hasta,
             f.antesDeFecha, f.antesDeId, f.limite) { donacion(it, rol) }
+
+    suspend fun resolver(s: SesionNotificaciones, id: Long, operacion: ResolucionDonacion, motivo: String? = null): CambioDonacionDto {
+        val confirmar = operacion == ResolucionDonacion.CONFIRMAR
+        val argumentos = if (confirmar) arrayOf<Any?>(id) else arrayOf<Any?>(id, motivo)
+        val parametros = if (confirmar) "?, ?, ?" else "?, ?, ?, ?::text"
+        return operar(s, """
+            SELECT (m.donacion).*, m.aplicado
+            FROM ecosuma_operacion.${operacion.funcion}($parametros) m
+            """.trimIndent(), *argumentos, escritura = true) {
+            CambioDonacionDto(donacion(it, operacion.rol), it.getBoolean("aplicado"))
+        }.single()
     }
 
-    suspend fun resolver(s: SesionNotificaciones, id: Long, operacion: ResolucionDonacion, motivo: String? = null) =
-        transaccion(s, operacion.rol, escritura = true) { c ->
-            val argumentos = if (operacion == ResolucionDonacion.CONFIRMAR) arrayOf<Any?>(s.usuario, id)
-                else arrayOf<Any?>(s.usuario, id, motivo)
-            val parametros = if (operacion == ResolucionDonacion.CONFIRMAR) "?, ?" else "?, ?, ?"
-            val (cambio, aviso) = c.consultar007("""
-                SELECT (m.donacion).*, m.aplicado, m.tipo_notificacion, m.clave_evento, m.fecha_evento
-                FROM public.${operacion.funcion}($parametros) m
-                """.trimIndent(), *argumentos) { r ->
-                val resultado = CambioDonacionDto(donacion(r, operacion.rol), r.getBoolean("aplicado"))
-                val aviso = r.getString("tipo_notificacion")?.takeIf { resultado.aplicado }?.let {
-                    check(it == operacion.evento?.name)
-                    AvisoDonacion(requireNotNull(operacion.evento), r.getString("clave_evento"),
-                        requireNotNull(r.getObject("fecha_evento", OffsetDateTime::class.java)))
-                }
-                resultado to aviso
-            }.single()
-
-            // NULL en una resolución aplicada ya es la decisión de SQL bajo lock del titular.
-            if (aviso != null) {
-                try {
-                    c.persistirEvento007(cambio.donacion.idCiudadano, aviso.tipo, cambio.donacion.idDonacion,
-                        aviso.clave, aviso.fecha)
-                } catch (e: SQLException) {
-                    if (e.sqlState in estadosTransitorios) throw e
-                    throw FalloAvisoDonacion(e.sqlState)
-                }
-            }
-            cambio
-        }
-
-    private suspend fun <T> transaccion(
-        s: SesionNotificaciones, rol: Role, escritura: Boolean = false, verificarDespues: Boolean = false,
-        operacion: (Connection) -> T
-    ): T {
-        val contexto = currentCoroutineContext()
+    private suspend fun <T> operar(
+        s: SesionNotificaciones, sql: String, vararg datos: Any?,
+        escritura: Boolean = false, convertir: (ResultSet) -> T
+    ): List<T> {
         for (intento in 1..3) {
             try {
-                return conexion007(conectar) { c ->
+                return jdbc.run(JdbcPool.API, transaction = escritura) { conexion ->
                     try {
-                        c.transaccion007 {
-                            contexto.ensureActive()
-                            if (!verificarDespues) c.verificarSesion007(s, rol)
-                            operacion(c).also {
-                                if (verificarDespues) c.verificarSesion007(s, rol)
-                                contexto.ensureActive()
-                            }
-                        }
-                    } catch (e: SQLException) {
-                        throw e.comoConflictoDonacion()
+                        conexion.filasOperacion(sql, s.version, s.usuario, *datos, convertir = convertir)
+                    } catch (error: SQLException) {
+                        // Proyectar solo los campos estructurados permitidos antes de que JDBC descarte el detalle.
+                        throw error.comoConflictoDonacion()
                     }
                 }
-            } catch (e: SQLException) {
-                if (!escritura || intento == 3 || e.sqlState !in estadosTransitorios) throw e
-                // Reabrir la transacción completa con los argumentos y UUID originales.
+            } catch (error: SQLException) {
+                // SecurityJdbc ya reintenta abortos por serialización e interbloqueo.
+                if (!escritura || intento == 3 || error.sqlState != "55P03") throw error
                 delay(25L * intento)
             }
         }
-        error("Reintentos agotados")
+        error("Reintentos JDBC agotados")
     }
 }
 
-private data class AvisoDonacion(val tipo: TipoNotificacion, val clave: String, val fecha: OffsetDateTime)
-
 private fun SQLException.comoConflictoDonacion(): Exception {
+    val errorServidor = (this as? PSQLException)?.serverErrorMessage
+    // Los fallos internos al encolar el aviso no representan errores del recurso HTTP.
+    if (sqlState !in setOf("55P03", "40P01", "40001") &&
+        errorServidor?.where?.contains("crear_notificacion(bigint,text,") == true) {
+        return FalloAvisoDonacion()
+    }
     val mensaje = when (sqlState) {
         "P1001" -> "Campaña o centro no elegible"
         "P1002" -> "La clave de registro ya se usó con otros datos o registrador"
@@ -154,7 +127,7 @@ private fun SQLException.comoConflictoDonacion(): Exception {
         "P1006" -> "La revisión del tipo de donación cambió"
         else -> return this
     }
-    val detalle = (this as? PSQLException)?.serverErrorMessage?.detail
+    val detalle = errorServidor?.detail
     val campos = detalle?.let { runCatching { Json.parseToJsonElement(it).jsonObject }.getOrNull() }
     fun campo(nombre: String) = runCatching { campos?.get(nombre)?.jsonPrimitive?.content }.getOrNull()
     // Solo reenviar categorías de la 009 o un estado de la 010 ya autorizado por SQL.

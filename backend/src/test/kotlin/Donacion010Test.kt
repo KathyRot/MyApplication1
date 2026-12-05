@@ -2,6 +2,8 @@ package com.ecosuma
 
 import com.ecosuma.data.DonacionRepository
 import com.ecosuma.data.PostgresUser
+import com.ecosuma.database.JdbcPool
+import com.ecosuma.database.SecurityJdbc
 import com.ecosuma.models.Role
 import com.ecosuma.routes.donacionRoutes
 import com.ecosuma.security.JwtService
@@ -40,7 +42,7 @@ class Donacion010Test {
         var intentar = 0
         configurar(repo { sql, args ->
             check("registrar_donacion" in sql) { sql }
-            assertEquals(listOf(1L, 1L, 3L, 7L, null, "Alimentos", BigDecimal("1.20"), clave), args)
+            assertEquals(listOf(62L, 1L, 1L, 3L, 7L, null, "Alimentos", BigDecimal("1.20"), clave), args)
             if (++intentar == 1) throw SQLException("serialización", "40001")
             listOf(fila() + ("aplicado" to aplicado.also { aplicado = false }))
         })
@@ -75,8 +77,8 @@ class Donacion010Test {
         configurar(repo { sql, args ->
             when {
                 "registrar_donacion" in sql -> {
-                    assertEquals(listOf(2L, 1L, 3L, 7L, 30L), args.take(5))
-                    when (args[6]) {
+                    assertEquals(listOf(62L, 2L, 1L, 3L, 7L, 30L), args.take(6))
+                    when (args[7]) {
                         BigDecimal("1.230") -> throw SQLException("Escala KG", "22023")
                         BigDecimal("1.50") -> throw SQLException("Unidad PAR no admite fracciones", "22023")
                         else -> throw errorSql("P1001", """{"motivo":"CENTRO_NO_PARTICIPANTE","privado":"dato sensible"}""")
@@ -84,7 +86,7 @@ class Donacion010Test {
                 }
                 "obtener_donacion" in sql -> throw SQLException("Fuera de centro", "P0002")
                 "listar_donaciones" in sql -> {
-                    assertEquals(listOf(2L, "PENDIENTE", 99L, null, null, fecha, null, fecha, 9L, 5), args)
+                    assertEquals(listOf(62L, 2L, "PENDIENTE", 99L, null, null, fecha, null, fecha, 9L, 5), args)
                     emptyList()
                 }
                 else -> error(sql)
@@ -125,24 +127,20 @@ class Donacion010Test {
         configurar(repo { sql, args ->
             when {
                 "confirmar_donacion" in sql || "rechazar_donacion" in sql -> {
-                    assertEquals(listOf(2L, 15L), args.take(2))
+                    assertEquals(listOf(62L, 2L, 15L), args.take(3))
                     if (conflicto) throw errorSql("P1003", """{"estado":"CONFIRMADA","privado":"dato sensible"}""")
                     val rechazada = "rechazar_donacion" in sql
                     val estado = if (rechazada) "RECHAZADA" else "CONFIRMADA"
-                    val tipo = "DONACION_$estado".takeIf { activo && aplicada }
-                    listOf(fila(estado) + mapOf("aplicado" to aplicada, "tipo_notificacion" to tipo,
-                        "clave_evento" to tipo?.let { "$it:15" }, "fecha_evento" to fecha.takeIf { tipo != null },
-                        "motivo_resolucion" to if (rechazada) args[2] else null))
-                }
-                "crear_notificacion" in sql -> {
-                    assertEquals(1L, args[0])
-                    assertTrue(args[1] in setOf("DONACION_CONFIRMADA", "DONACION_RECHAZADA"))
-                    assertEquals(listOf("donaciones", "ecosuma_general", 15L, "${args[1]}:15", fecha, true), args.drop(4))
-                    assertFalse((args[3] as String).contains("Embalaje"))
-                    pasos.add("aviso")
-                    falloAviso?.let { throw SQLException("datos privados", it) }
-                    avisos++
-                    listOf(mapOf(1 to 1L))
+                    assertFalse("tipo_notificacion" in sql)
+                    if (activo && aplicada) {
+                        pasos.add("aviso")
+                        falloAviso?.let {
+                            throw errorSql(it, "datos privados", "PL/pgSQL function public.crear_notificacion(bigint,text,text,text,text,text,bigint,text,timestamp with time zone,boolean) line 26")
+                        }
+                        avisos++
+                    }
+                    listOf(fila(estado) + mapOf("aplicado" to aplicada,
+                        "motivo_resolucion" to if (rechazada) args[3] else null))
                 }
                 else -> error(sql)
             }
@@ -187,16 +185,16 @@ class Donacion010Test {
         configurar(repo { sql, args ->
             when {
                 "listar_tipos_donacion" in sql -> {
-                    assertEquals(listOf(3L, true), args)
+                    assertEquals(listOf(62L, 3L, true), args)
                     listOf(tipo())
                 }
                 "crear_tipo_donacion" in sql -> {
-                    assertEquals(listOf(3L, "CALZADO", "Calzado", "PAR"), args)
+                    assertEquals(listOf(62L, 3L, "CALZADO", "Calzado", "PAR"), args)
                     listOf(tipo() + ("aplicado" to true))
                 }
                 "editar_tipo_donacion" in sql -> throw SQLException("Revisión", "P1006")
                 "cancelar_donacion" in sql -> {
-                    assertEquals(listOf(1L, 15L, null), args)
+                    assertEquals(listOf(62L, 1L, 15L, null), args)
                     listOf(fila("CANCELADA") + ("aplicado" to true))
                 }
                 else -> error(sql)
@@ -240,11 +238,11 @@ class Donacion010Test {
         "nombre" to "Calzado", "unidad_medida" to "PAR", "activo" to true, "revision" to 2L,
         "fecha_creacion" to fecha, "fecha_actualizacion" to fecha)
 
-    private fun errorSql(estado: String, detalle: String) =
-        PSQLException(ServerErrorMessage("SERROR\u0000C${estado}\u0000MConflicto\u0000D${detalle}\u0000\u0000"), false)
+    private fun errorSql(estado: String, detalle: String, contexto: String = "") =
+        PSQLException(ServerErrorMessage("SERROR\u0000C${estado}\u0000MConflicto\u0000D${detalle}\u0000W${contexto}\u0000\u0000"), false)
 
     private fun token(rol: Role): String = JwtService.generateToken(
-        when (rol) { Role.CIUDADANO -> 1L; Role.ACOPIO -> 2L; Role.ADMINISTRADOR -> 3L }, rol, 1
+        when (rol) { Role.CIUDADANO -> 1L; Role.ACOPIO -> 2L; Role.ADMINISTRADOR -> 3L }, rol, 62
     )
 
     private fun ApplicationTestBuilder.configurar(repo: DonacionRepository) {
@@ -253,24 +251,31 @@ class Donacion010Test {
             configureStatusPages()
             configureSecurity { id ->
                 val rol = when (id) { 1L -> Role.CIUDADANO; 2L -> Role.ACOPIO; else -> Role.ADMINISTRADOR }
-                PostgresUser(id, "Prueba", "Local", "test@example.invalid", "", rol, null, fecha, true, 1)
+                PostgresUser(id, "Prueba", "Local", "test@example.invalid", "", rol, null, fecha, true, 62)
             }
             routing { donacionRoutes(repo) }
         }
     }
 
-    private fun repo(responder: (String, List<Any?>) -> List<Map<out Any, Any?>>) = DonacionRepository {
+    private fun repo(responder: (String, List<Any?>) -> List<Map<out Any, Any?>>) = DonacionRepository(SecurityJdbc { pool ->
+        assertEquals(JdbcPool.API, pool)
+        var transaccion = false
         proxy<Connection> { metodo, args ->
             when (metodo) {
-                "commit", "rollback" -> { pasos.add(metodo); null }
+                "setAutoCommit" -> { transaccion = args[0] == false; null }
+                "commit", "rollback" -> { assertTrue(transaccion); pasos.add(metodo); null }
                 "prepareStatement" -> {
                     val sql = args[0] as String
+                    assertTrue("FROM ecosuma_operacion." in sql, sql)
+                    assertFalse("public." in sql, sql)
                     val parametros = sortedMapOf<Int, Any?>()
                     proxy<PreparedStatement> { op, p ->
                         when (op) {
                             "setObject" -> { parametros[p[0] as Int] = p[1]; null }
-                            "executeQuery" -> filas(if ("FROM public.usuarios" in sql) listOf(mapOf(1 to 1L))
-                                else responder(sql, parametros.values.toList()))
+                            "executeQuery" -> {
+                                assertEquals(sql.count { it == '?' }, parametros.size)
+                                filas(responder(sql, parametros.values.toList()))
+                            }
                             else -> null
                         }
                     }
@@ -278,7 +283,7 @@ class Donacion010Test {
                 else -> null
             }
         }
-    }
+    })
 
     private fun filas(filas: List<Map<out Any, Any?>>): ResultSet {
         var i = -1
