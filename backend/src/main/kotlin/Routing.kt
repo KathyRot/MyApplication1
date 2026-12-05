@@ -3,8 +3,13 @@ package com.ecosuma
 import com.ecosuma.database.DatabaseFactory
 import com.ecosuma.email.RecoveryEmailQueue
 import com.ecosuma.routes.authRoutes
+import com.ecosuma.routes.centroAcopioRoutes
+import com.ecosuma.routes.materialRoutes
+import com.ecosuma.routes.miCentroRoutes
+import com.ecosuma.routes.operacionesWebRoutes
 import com.ecosuma.routes.perfilRoutes
 import com.ecosuma.routes.recoveryRoutes
+import com.ecosuma.routes.registroReciclajeRoutes
 import com.ecosuma.security.JwtService
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationStopped
@@ -30,6 +35,11 @@ fun Application.configureRouting() {
             authRoutes()
             perfilRoutes()
             recoveryRoutes(recoveryEmailQueue)
+            centroAcopioRoutes()
+            materialRoutes()
+            miCentroRoutes()
+            operacionesWebRoutes()
+            registroReciclajeRoutes()
         }
 
         get("/") {

@@ -2,16 +2,17 @@ package com.ecosuma.routes
 
 import com.ecosuma.data.MaterialRepository
 import com.ecosuma.data.CentroMaterialRepository
+import com.ecosuma.database.SecurityJdbc
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.route
 
-fun Route.materialRoutes() {
+internal fun Route.materialRoutes(jdbc: SecurityJdbc = SecurityJdbc()) {
 
-    val repository = MaterialRepository()
-    val centroMateriales = CentroMaterialRepository()
+    val repository = MaterialRepository(jdbc)
+    val centroMateriales = CentroMaterialRepository(jdbc)
 
     route("/api/materiales") {
 

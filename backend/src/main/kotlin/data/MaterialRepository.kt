@@ -1,7 +1,9 @@
 package com.ecosuma.data
 
-import com.ecosuma.database.DatabaseFactory
+import com.ecosuma.database.SecurityJdbc
 import com.ecosuma.models.Material
+import java.math.BigDecimal
+import java.sql.ResultSet
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -14,113 +16,47 @@ data class MaterialWebDto(
     val activo: Boolean
 )
 
-class MaterialRepository {
+@Serializable
+internal data class GuardarMaterialRequest(
+    val nombre: String,
+    val descripcion: String? = null,
+    val unidadMedida: String,
+    val puntosPorUnidad: JsonPrimitive,
+    val activo: Boolean = true
+)
 
-    fun consultarParaAdministracion(): List<MaterialWebDto> {
-        val sql = """
-            SELECT id_material, nombre, unidad_medida, puntos_por_unidad, activo
-            FROM public.materiales ORDER BY id_material
-        """.trimIndent()
-        return DatabaseFactory.getConnection().use { connection ->
-            connection.prepareStatement(sql).use { statement ->
-                statement.executeQuery().use { result ->
-                    buildList {
-                        while (result.next()) {
-                            add(MaterialWebDto(
-                                id = result.getLong("id_material"),
-                                nombre = result.getString("nombre"),
-                                unidadMedida = result.getString("unidad_medida"),
-                                puntosPorUnidad = JsonPrimitive(result.getBigDecimal("puntos_por_unidad")),
-                                activo = result.getBoolean("activo")
-                            ))
-                        }
-                    }
-                }
-            }
-        }
-    }
+internal class MaterialRepository(private val jdbc: SecurityJdbc = SecurityJdbc()) {
+    private val listarActivos = "SELECT * FROM ecosuma_operacion.listar_materiales_activos(?::bigint)"
 
-    // Consultar materiales activos desde PostgreSQL
-    fun obtenerTodos(): List<Material> {
+    suspend fun obtenerTodos(): List<Material> = jdbc.operacion(listarActivos, null, convertir = ::materialPublico)
 
-        val materiales = mutableListOf<Material>()
+    suspend fun buscarPorId(id: Int): Material? =
+        jdbc.operacion(listarActivos, id.toLong(), convertir = ::materialPublico).singleOrNull()
 
-        val sql = """
-            SELECT
-                id_material,
-                nombre,
-                puntos_por_unidad,
-                activo
-            FROM materiales
-            WHERE activo = true
-            ORDER BY id_material
-        """.trimIndent()
+    suspend fun existeActivo(id: Long): Boolean = jdbc.operacion(listarActivos, id) { true }.isNotEmpty()
 
-        DatabaseFactory.getConnection().use { connection ->
+    suspend fun consultarParaAdministracion(actor: ActorOperacion): List<MaterialWebDto> =
+        jdbc.operacion("SELECT * FROM ecosuma_operacion.listar_materiales_gestion(?, ?)",
+            actor.id, actor.version, convertir = ::materialWeb)
 
-            connection.prepareStatement(sql).use { statement ->
+    suspend fun guardar(actor: ActorOperacion, id: Long?, datos: GuardarMaterialRequest, tarifa: BigDecimal): MaterialWebDto =
+        jdbc.operacion("SELECT * FROM ecosuma_operacion.guardar_material(?, ?, ?::bigint, ?, ?::text, ?, ?, ?)",
+            actor.id, actor.version, id, datos.nombre.trim(), datos.descripcion?.trim(),
+            datos.unidadMedida.trim(), tarifa, datos.activo, convertir = ::materialWeb).single()
 
-                statement.executeQuery().use { resultado ->
+    private fun materialPublico(fila: ResultSet) = Material(
+        id = fila.getInt("id_material"),
+        nombre = fila.getString("nombre"),
+        categoria = "Sin categoría",
+        puntosPorKg = fila.getBigDecimal("puntos_por_unidad").toInt(),
+        activo = fila.getBoolean("activo")
+    )
 
-                    while (resultado.next()) {
-
-                        materiales.add(
-                            Material(
-                                id = resultado.getInt("id_material"),
-                                nombre = resultado.getString("nombre"),
-                                categoria = "Sin categoría",
-                                puntosPorKg = resultado
-                                    .getBigDecimal("puntos_por_unidad")
-                                    .toInt(),
-                                activo = resultado.getBoolean("activo")
-                            )
-                        )
-                    }
-                }
-            }
-        }
-
-        return materiales
-    }
-
-    // Buscar un material activo por ID
-    fun buscarPorId(id: Int): Material? {
-
-        val sql = """
-            SELECT
-                id_material,
-                nombre,
-                puntos_por_unidad,
-                activo
-            FROM materiales
-            WHERE id_material = ?
-              AND activo = true
-        """.trimIndent()
-
-        DatabaseFactory.getConnection().use { connection ->
-
-            connection.prepareStatement(sql).use { statement ->
-
-                statement.setInt(1, id)
-
-                statement.executeQuery().use { resultado ->
-
-                    if (resultado.next()) {
-
-                        return Material(
-                            id = resultado.getInt("id_material"),
-                            nombre = resultado.getString("nombre"),
-                            categoria = "Sin categoría",
-                            puntosPorKg = resultado
-                                .getBigDecimal("puntos_por_unidad")
-                                .toInt(),
-                            activo = resultado.getBoolean("activo")
-                        )
-                    }
-                }
-            }
-        }
-
-        return null
-    }
+    private fun materialWeb(fila: ResultSet) = MaterialWebDto(
+        id = fila.getLong("id_material"),
+        nombre = fila.getString("nombre"),
+        unidadMedida = fila.getString("unidad_medida"),
+        puntosPorUnidad = JsonPrimitive(fila.getBigDecimal("puntos_por_unidad")),
+        activo = fila.getBoolean("activo")
+    )
 }

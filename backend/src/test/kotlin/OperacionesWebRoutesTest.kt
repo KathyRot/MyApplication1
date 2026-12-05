@@ -56,7 +56,6 @@ class OperacionesWebRoutesTest {
         )
         val rutasAcopio = listOf(
             HttpMethod.Get to "centros-acopio",
-            HttpMethod.Get to "beneficios",
             HttpMethod.Get to "ciudadanos",
             HttpMethod.Post to "ciudadanos",
             HttpMethod.Get to "entregas",
@@ -82,6 +81,9 @@ class OperacionesWebRoutesTest {
                 }.status, url)
             }
         }
+        assertEquals(HttpStatusCode.NotFound, client.request("/api/web/acopio/beneficios") {
+            bearerAuth(acopio)
+        }.status)
     }
 
     @Test

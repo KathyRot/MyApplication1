@@ -1,9 +1,6 @@
-
 package com.ecosuma.data
 
-import com.ecosuma.database.DatabaseFactory
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import com.ecosuma.database.SecurityJdbc
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonPrimitive
 import java.sql.ResultSet
@@ -33,147 +30,39 @@ data class EcoPuntosCiudadanoDto(
     val puntosDevueltos: JsonPrimitive
 )
 
-class CiudadanoReciclajeRepository {
-
-    private val consultaBase = """
-        SELECT
-            r.id_registro,
-            r.id_usuario,
-            r.id_centro,
-            r.id_material,
-            r.cantidad,
-            r.puntos_obtenidos,
-            r.fecha_registro,
-            r.estado,
-            m.nombre AS material,
-            to_jsonb(r)->>'unidad_medida_registro' AS unidad_medida_registro,
-            c.nombre AS centro
-        FROM public.registros_reciclaje r
-        INNER JOIN public.materiales m
-            ON m.id_material = r.id_material
-        INNER JOIN public.centros_acopio c
-            ON c.id_centro = r.id_centro
-    """.trimIndent()
-
-    // Obtener exclusivamente las entregas del ciudadano
+internal class CiudadanoReciclajeRepository(private val jdbc: SecurityJdbc = SecurityJdbc()) {
     suspend fun obtenerHistorial(
-        usuarioId: Long
+        actor: ActorOperacion, estado: EstadoEntrega?, antesDeId: Long?, limite: Int
     ): List<EntregaCiudadanoDto> =
-        withContext(Dispatchers.IO) {
+        jdbc.listarEntregas(actor, filtros = FiltrosEntregasWeb(null, null, estado, null, null, antesDeId, limite),
+            convertir = ::convertirEntrega)
 
-            val sql = """
-                $consultaBase
-                WHERE r.id_usuario = ?
-                ORDER BY r.fecha_registro DESC,
-                         r.id_registro DESC
-            """.trimIndent()
+    suspend fun buscarEntrega(actor: ActorOperacion, registroId: Long): EntregaCiudadanoDto? =
+        jdbc.listarEntregas(actor, registroId, FiltrosEntregasWeb(null, null, null, null, null, null, 1),
+            convertir = ::convertirEntrega).singleOrNull()
 
-            DatabaseFactory.getConnection().use { connection ->
+    suspend fun obtenerPuntos(actor: ActorOperacion): EcoPuntosCiudadanoDto =
+        jdbc.operacion("SELECT * FROM ecosuma_operacion.consultar_saldo_propio(?, ?)", actor.id, actor.version) { fila ->
+            EcoPuntosCiudadanoDto(
+                usuarioId = actor.id,
+                puntosDisponibles = JsonPrimitive(fila.getBigDecimal("disponibles")),
+                puntosAcumulados = JsonPrimitive(fila.getBigDecimal("acumulados")),
+                puntosCanjeados = JsonPrimitive(fila.getBigDecimal("canjeados_netos")),
+                puntosDevueltos = JsonPrimitive(fila.getBigDecimal("devueltos"))
+            )
+        }.single()
 
-                connection.prepareStatement(sql).use { statement ->
-
-                    statement.setLong(1, usuarioId)
-
-                    statement.executeQuery().use { rs ->
-
-                        buildList {
-                            while (rs.next()) {
-                                add(convertirEntrega(rs))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-    // Consultar una entrega verificando su propietario
-    suspend fun buscarEntrega(
-        registroId: Long,
-        usuarioId: Long
-    ): EntregaCiudadanoDto? =
-        withContext(Dispatchers.IO) {
-
-            val sql = """
-                $consultaBase
-                WHERE r.id_registro = ?
-                  AND r.id_usuario = ?
-            """.trimIndent()
-
-            DatabaseFactory.getConnection().use { connection ->
-
-                connection.prepareStatement(sql).use { statement ->
-
-                    statement.setLong(1, registroId)
-                    statement.setLong(2, usuarioId)
-
-                    statement.executeQuery().use { rs ->
-
-                        if (rs.next()) {
-                            convertirEntrega(rs)
-                        } else {
-                            null
-                        }
-                    }
-                }
-            }
-        }
-
-    // Consultar saldo y movimientos de EcoPuntos
-    suspend fun obtenerPuntos(
-        usuarioId: Long
-    ): EcoPuntosCiudadanoDto =
-        withContext(Dispatchers.IO) {
-
-            val sql = """
-                SELECT acumulados, disponibles, canjeados_netos, devueltos
-                FROM public.consultar_saldo_ecopuntos(?, ?)
-            """.trimIndent()
-
-            DatabaseFactory.getConnection().use { connection ->
-
-                connection.prepareStatement(sql).use { statement ->
-
-                    statement.setLong(1, usuarioId)
-                    statement.setLong(2, usuarioId)
-
-                    statement.executeQuery().use { rs ->
-
-                        check(rs.next()) {
-                            "No se pudo consultar el saldo"
-                        }
-
-                        EcoPuntosCiudadanoDto(
-                            usuarioId = usuarioId,
-                            puntosDisponibles = JsonPrimitive(rs.getBigDecimal("disponibles")),
-                            puntosAcumulados = JsonPrimitive(rs.getBigDecimal("acumulados")),
-                            puntosCanjeados = JsonPrimitive(rs.getBigDecimal("canjeados_netos")),
-                            puntosDevueltos = JsonPrimitive(rs.getBigDecimal("devueltos"))
-                        )
-                    }
-                }
-            }
-        }
-
-    private fun convertirEntrega(
-        rs: ResultSet
-    ): EntregaCiudadanoDto {
-
-        return EntregaCiudadanoDto(
-            id = rs.getLong("id_registro"),
-            usuarioId = rs.getLong("id_usuario"),
-            centroAcopioId = rs.getLong("id_centro"),
-            materialId = rs.getLong("id_material"),
-            material = rs.getString("material"),
-            centroAcopio = rs.getString("centro"),
-            cantidad = JsonPrimitive(rs.getBigDecimal("cantidad")),
-            unidadMedida = rs.getString("unidad_medida_registro"),
-            puntosObtenidos =
-                JsonPrimitive(rs.getBigDecimal("puntos_obtenidos")),
-            fecha = rs.getObject(
-                "fecha_registro",
-                OffsetDateTime::class.java
-            ).toString(),
-            estado = rs.getString("estado")
-        )
-    }
+    private fun convertirEntrega(fila: ResultSet) = EntregaCiudadanoDto(
+        id = fila.getLong("id_registro"),
+        usuarioId = fila.getLong("id_usuario"),
+        centroAcopioId = fila.getLong("id_centro"),
+        materialId = fila.getLong("id_material"),
+        material = fila.getString("nombre_material"),
+        centroAcopio = fila.getString("nombre_centro"),
+        cantidad = JsonPrimitive(fila.getBigDecimal("cantidad")),
+        unidadMedida = fila.getString("unidad_medida_registro"),
+        puntosObtenidos = JsonPrimitive(fila.getBigDecimal("puntos_obtenidos")),
+        fecha = fila.getObject("fecha_registro", OffsetDateTime::class.java).toString(),
+        estado = fila.getString("estado")
+    )
 }

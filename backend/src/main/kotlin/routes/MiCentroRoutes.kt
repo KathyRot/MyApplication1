@@ -1,7 +1,9 @@
 package com.ecosuma.routes
 
+import com.ecosuma.data.CentroAcopioRepository
 import com.ecosuma.data.CentroMaterialRepository
 import com.ecosuma.data.CentroMaterialRepository.CambioMaterial
+import com.ecosuma.database.SecurityJdbc
 import com.ecosuma.models.ActualizarCentroMaterialRequest
 import com.ecosuma.models.ActualizarCentroRequest
 import com.ecosuma.models.AgregarCentroMaterialRequest
@@ -19,68 +21,57 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import io.ktor.server.routing.route
 
-fun Route.miCentroRoutes() {
-    val repository = CentroMaterialRepository()
+internal fun Route.miCentroRoutes(jdbc: SecurityJdbc = SecurityJdbc()) {
+    val centros = CentroAcopioRepository(jdbc)
+    val materiales = CentroMaterialRepository(jdbc)
 
     authenticate("auth-web-jwt") {
         route("/api/web/acopio/mi-centro") {
             get {
-                val idUsuario = call.trabajadorAcopio() ?: return@get
-                val centro = repository.miCentro(idUsuario)
-                if (centro == null) call.sinCentroAsignado() else call.respond(centro)
+                call.operacionAutenticada(Role.ACOPIO) { actor ->
+                    val centro = centros.miCentro(actor)
+                    if (centro == null) sinCentroAsignado() else respond(centro)
+                }
             }
 
             put {
-                val idUsuario = call.trabajadorAcopio() ?: return@put
-                val datos = call.receive<ActualizarCentroRequest>()
-                if (!datos.validos()) {
-                    call.respond(HttpStatusCode.BadRequest, mapOf("error" to "Datos del centro inválidos"))
-                    return@put
+                call.operacionAutenticada(Role.ACOPIO, centroIndisponible = true) { actor ->
+                    val datos = receive<ActualizarCentroRequest>()
+                    if (!datos.validos()) entradaInvalida("Datos del centro inválidos")
+                    respond(centros.actualizarMiCentro(actor, datos))
                 }
-                val centro = repository.actualizarCentro(idUsuario, datos)
-                if (centro == null) call.sinCentroAsignado() else call.respond(centro)
             }
 
             route("/materiales") {
                 get {
-                    val idUsuario = call.trabajadorAcopio() ?: return@get
-                    val materiales = repository.materialesDeMiCentro(idUsuario)
-                    if (materiales == null) call.sinCentroAsignado() else call.respond(materiales)
+                    call.operacionAutenticada(Role.ACOPIO) { actor ->
+                        val asignados = materiales.materialesDeMiCentro(actor)
+                        if (asignados == null) sinCentroAsignado() else respond(asignados)
+                    }
                 }
 
                 post {
-                    val idUsuario = call.trabajadorAcopio() ?: return@post
-                    val datos = call.receive<AgregarCentroMaterialRequest>()
-                    if (datos.idMaterial <= 0) {
-                        call.respond(HttpStatusCode.BadRequest, mapOf("error" to "ID de material inválido"))
-                        return@post
-                    }
-                    when (repository.agregarMaterial(idUsuario, datos.idMaterial)) {
-                        null -> call.sinCentroAsignado()
-                        CambioMaterial.NO_ENCONTRADO ->
-                            call.respond(HttpStatusCode.NotFound, mapOf("error" to "Material activo no encontrado"))
-                        CambioMaterial.YA_ASIGNADO ->
-                            call.respond(HttpStatusCode.Conflict, mapOf("error" to "El material ya está asignado"))
-                        CambioMaterial.APLICADO ->
-                            call.respond(HttpStatusCode.Created, mapOf("idMaterial" to datos.idMaterial))
+                    call.operacionAutenticada(Role.ACOPIO) { actor ->
+                        val datos = receive<AgregarCentroMaterialRequest>()
+                        if (datos.idMaterial <= 0) entradaInvalida("ID de material inválido")
+                        when (materiales.gestionarMaterial(actor, datos.idMaterial, activo = true, crear = true)) {
+                            CambioMaterial.SIN_CENTRO -> sinCentroAsignado()
+                            CambioMaterial.NO_ENCONTRADO -> errorWeb(HttpStatusCode.NotFound, "Material activo no encontrado")
+                            CambioMaterial.YA_ASIGNADO -> errorWeb(HttpStatusCode.Conflict, "El material ya está asignado")
+                            CambioMaterial.APLICADO -> respond(HttpStatusCode.Created, mapOf("idMaterial" to datos.idMaterial))
+                        }
                     }
                 }
 
                 put("/{idMaterial}") {
-                    val idUsuario = call.trabajadorAcopio() ?: return@put
-                    val idMaterial = call.parameters["idMaterial"]?.toLongOrNull()
-                    if (idMaterial == null || idMaterial <= 0) {
-                        call.respond(HttpStatusCode.BadRequest, mapOf("error" to "ID de material inválido"))
-                        return@put
-                    }
-                    val datos = call.receive<ActualizarCentroMaterialRequest>()
-                    when (repository.actualizarMaterial(idUsuario, idMaterial, datos.activo)) {
-                        null -> call.sinCentroAsignado()
-                        CambioMaterial.APLICADO -> call.respond(HttpStatusCode.NoContent)
-                        else -> call.respond(
-                            HttpStatusCode.NotFound,
-                            mapOf("error" to "Material o asignación no disponible")
-                        )
+                    call.operacionAutenticada(Role.ACOPIO) { actor ->
+                        val id = idPositivo(parameters["idMaterial"]) ?: entradaInvalida("ID de material inválido")
+                        val datos = receive<ActualizarCentroMaterialRequest>()
+                        when (materiales.gestionarMaterial(actor, id, datos.activo, crear = false)) {
+                            CambioMaterial.SIN_CENTRO -> sinCentroAsignado()
+                            CambioMaterial.APLICADO -> respond(HttpStatusCode.NoContent)
+                            else -> errorWeb(HttpStatusCode.NotFound, "Material o asignación no disponible")
+                        }
                     }
                 }
             }
@@ -93,9 +84,6 @@ internal fun ActualizarCentroRequest.validos(): Boolean =
         ((latitud == null) == (longitud == null)) &&
         (latitud == null || latitud in -90.0..90.0) &&
         (longitud == null || longitud in -180.0..180.0)
-
-private suspend fun ApplicationCall.trabajadorAcopio(): Long? =
-    usuarioWeb(Role.ACOPIO)
 
 internal suspend fun ApplicationCall.usuarioWeb(rol: Role): Long? {
     val payload = principal<JWTPrincipal>()?.payload

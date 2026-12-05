@@ -1,8 +1,6 @@
 package com.ecosuma
 
 import com.ecosuma.data.PostgresUser
-import com.ecosuma.data.EntregasWebRepository
-import com.ecosuma.data.FiltrosEntregasWeb
 import java.math.BigDecimal
 import com.ecosuma.models.Role
 import com.ecosuma.notifications.*
@@ -275,24 +273,6 @@ class Notification007Test {
             assertEquals("P0703", assertFailsWith<SQLException> { notificar() }.sqlState)
         }
         assertEquals(listOf("commit", "rollback", "rollback", "aviso", "commit", "aviso", "rollback"), eventos)
-    }
-
-    @Test
-    fun listadoDeEntregasAdminLeeSoloLaColoniaHistoricaNullable() = runBlocking {
-        var colonia: String? = "Centro histórico"
-        val repo = EntregasWebRepository {
-            jdbc { sql, _ ->
-                assertTrue("to_jsonb(r)->>'colonia_registro' AS colonia_registro" in sql)
-                assertFalse("public.usuarios" in sql)
-                mapOf("id_registro" to 23L, "id_usuario" to 1L, "id_material" to 2L, "id_centro" to 3L,
-                    "fecha_registro" to fecha, "estado" to "VALIDADO", "colonia_registro" to colonia,
-                    "cantidad" to BigDecimal.ONE, "puntos_obtenidos" to BigDecimal("2.75"))
-            }
-        }
-        val filtros = FiltrosEntregasWeb(null, null, null, null, null, null)
-        assertEquals("Centro histórico", repo.consultar(filtros, null)?.single()?.coloniaRegistro)
-        colonia = null
-        assertNull(repo.consultar(filtros, null)?.single()?.coloniaRegistro)
     }
 
     private fun token(id: Long, role: Role = Role.CIUDADANO, version: Long = 2) =

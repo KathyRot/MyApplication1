@@ -2,6 +2,7 @@ package com.ecosuma.routes
 
 import com.ecosuma.data.CentroAcopioRepository
 import com.ecosuma.data.CentroMaterialRepository
+import com.ecosuma.database.SecurityJdbc
 import com.ecosuma.models.CentroCercanoResponse
 import com.ecosuma.utils.GeoUtils
 import io.ktor.http.HttpStatusCode
@@ -11,10 +12,10 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.route
 import kotlin.math.round
 
-fun Route.centroAcopioRoutes() {
+internal fun Route.centroAcopioRoutes(jdbc: SecurityJdbc = SecurityJdbc()) {
 
-    val repository = CentroAcopioRepository()
-    val centroMateriales = CentroMaterialRepository()
+    val repository = CentroAcopioRepository(jdbc)
+    val centroMateriales = CentroMaterialRepository(jdbc)
 
     route("/api/centros-acopio") {
 

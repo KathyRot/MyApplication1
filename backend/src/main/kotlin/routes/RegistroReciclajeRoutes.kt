@@ -2,6 +2,7 @@
 package com.ecosuma.routes
 
 import com.ecosuma.data.CiudadanoReciclajeRepository
+import com.ecosuma.database.SecurityJdbc
 import com.ecosuma.models.AuthMessageResponse
 import com.ecosuma.models.Role
 import io.ktor.http.HttpStatusCode
@@ -13,9 +14,9 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.route
 
-fun Route.registroReciclajeRoutes() {
+internal fun Route.registroReciclajeRoutes(jdbc: SecurityJdbc = SecurityJdbc()) {
 
-    val repository = CiudadanoReciclajeRepository()
+    val repository = CiudadanoReciclajeRepository(jdbc)
 
     authenticate("auth-jwt") {
 
@@ -74,15 +75,11 @@ fun Route.registroReciclajeRoutes() {
                     return@get
                 }
 
-                val historial =
-                    repository.obtenerHistorial(
-                        usuarioAutenticado
-                    )
-
-                call.respond(
-                    HttpStatusCode.OK,
-                    historial
-                )
+                call.operacionAutenticada(Role.CIUDADANO) { actor ->
+                    val query = request.queryParameters
+                    respond(repository.obtenerHistorial(actor, estadoEntrega(query["estado"]),
+                        idPositivo(query["antesDeId"]), limitePagina(query["limite"])))
+                }
             }
 
             // Consultar EcoPuntos personales
@@ -138,8 +135,8 @@ fun Route.registroReciclajeRoutes() {
                     return@get
                 }
 
-                call.operacionWeb(Role.CIUDADANO) {
-                    respond(repository.obtenerPuntos(usuarioAutenticado))
+                call.operacionAutenticada(Role.CIUDADANO) { actor ->
+                    respond(repository.obtenerPuntos(actor))
                 }
             }
 
@@ -179,28 +176,14 @@ fun Route.registroReciclajeRoutes() {
                     return@get
                 }
 
-                val entrega = repository.buscarEntrega(
-                    registroId,
-                    usuarioAutenticado
-                )
-
-                if (entrega == null) {
-
-                    call.respond(
-                        HttpStatusCode.NotFound,
-                        AuthMessageResponse(
-                            false,
-                            "Entrega no encontrada"
-                        )
-                    )
-
-                    return@get
+                call.operacionAutenticada(Role.CIUDADANO) { actor ->
+                    val entrega = repository.buscarEntrega(actor, registroId)
+                    if (entrega == null) {
+                        respond(HttpStatusCode.NotFound, AuthMessageResponse(false, "Entrega no encontrada"))
+                    } else {
+                        respond(HttpStatusCode.OK, entrega)
+                    }
                 }
-
-                call.respond(
-                    HttpStatusCode.OK,
-                    entrega
-                )
             }
         }
     }
