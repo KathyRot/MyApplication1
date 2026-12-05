@@ -81,8 +81,11 @@ class OperacionesWebRoutesTest {
                 }.status, url)
             }
         }
-        assertEquals(HttpStatusCode.NotFound, client.request("/api/web/acopio/beneficios") {
-            bearerAuth(acopio)
+        assertEquals(HttpStatusCode.Forbidden, client.request("/api/web/acopio/beneficios") {
+            bearerAuth(administrador)
+        }.status)
+        assertEquals(HttpStatusCode.Unauthorized, client.request("/api/web/acopio/beneficios") {
+            bearerAuth(movil)
         }.status)
     }
 

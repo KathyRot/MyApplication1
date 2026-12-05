@@ -1,11 +1,16 @@
 package com.ecosuma
 
+import com.ecosuma.data.programarVencimientoCanjes
 import com.ecosuma.database.DatabaseFactory
 import com.ecosuma.email.RecoveryEmailQueue
+import com.ecosuma.notifications.notificacionesHabilitadas
+import com.ecosuma.notifications.programarNotificaciones
 import com.ecosuma.routes.authRoutes
+import com.ecosuma.routes.beneficioRoutes
 import com.ecosuma.routes.centroAcopioRoutes
 import com.ecosuma.routes.materialRoutes
 import com.ecosuma.routes.miCentroRoutes
+import com.ecosuma.routes.notificationRoutes
 import com.ecosuma.routes.operacionesWebRoutes
 import com.ecosuma.routes.perfilRoutes
 import com.ecosuma.routes.recoveryRoutes
@@ -20,11 +25,14 @@ import io.ktor.server.routing.routing
 
 fun Application.configureRouting() {
     val postgresEnabled = System.getenv("ECOSUMA_DB_ENABLED") == "true"
+    val notificaciones = postgresEnabled && notificacionesHabilitadas()
 
     val recoveryEmailQueue = if (postgresEnabled) {
         JwtService.verifier()
         DatabaseFactory.init()
         monitor.subscribe(ApplicationStopped) { DatabaseFactory.close() }
+        programarVencimientoCanjes()
+        if (notificaciones) programarNotificaciones()
         RecoveryEmailQueue(this).also { queue ->
             monitor.subscribe(ApplicationStopping) { queue.cerrar() }
         }
@@ -40,6 +48,8 @@ fun Application.configureRouting() {
             miCentroRoutes()
             operacionesWebRoutes()
             registroReciclajeRoutes()
+            beneficioRoutes()
+            if (notificaciones) notificationRoutes()
         }
 
         get("/") {

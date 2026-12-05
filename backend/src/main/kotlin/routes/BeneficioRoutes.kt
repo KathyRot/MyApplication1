@@ -1,6 +1,8 @@
 package com.ecosuma.routes
 
+import com.ecosuma.data.ActorOperacion
 import com.ecosuma.data.BeneficioRepository
+import com.ecosuma.database.SecurityJdbc
 import com.ecosuma.models.Role
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
@@ -13,6 +15,7 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import io.ktor.server.routing.route
 import java.math.BigDecimal
+import java.time.OffsetDateTime
 import java.util.UUID
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonPrimitive
@@ -36,48 +39,57 @@ internal data class MotivoRequest(val motivo: String)
 @Serializable
 internal data class AjustarStockRequest(val variacion: Int, val motivo: String)
 
-fun Route.beneficioRoutes() {
-    val repo = BeneficioRepository()
+internal fun Route.beneficioRoutes(jdbc: SecurityJdbc = SecurityJdbc()) {
+    val repo = BeneficioRepository(jdbc)
 
     authenticate("auth-jwt") {
         route("/api/beneficios") {
             get {
-                call.operacionWeb(Role.CIUDADANO) { listarBeneficios(repo, it) }
+                call.operacionAutenticada(Role.CIUDADANO) { listarBeneficios(repo, it) }
             }
             get("/{id}") {
-                call.operacionWeb(Role.CIUDADANO) { respond(repo.buscarBeneficio(it, idRuta())) }
+                call.operacionAutenticada(Role.CIUDADANO) { respond(repo.buscarBeneficio(it, idRuta())) }
             }
         }
         route("/api/canjes") {
             post {
-                call.operacionWeb(Role.CIUDADANO) { actor ->
+                call.operacionAutenticada(Role.CIUDADANO) { actor ->
                     val datos = receive<SolicitarCanjeRequest>()
                     if (datos.idBeneficio <= 0) entradaInvalida("ID de beneficio inválido")
                     respond(repo.solicitar(actor, datos.idBeneficio, claveCanje(datos.claveIdempotencia)))
                 }
             }
+            get("/saldo") {
+                call.operacionAutenticada(Role.CIUDADANO) { respond(repo.saldo(it, it.id)) }
+            }
+            get("/movimientos") {
+                call.operacionAutenticada(Role.CIUDADANO) { listarMovimientos(repo, it, it.id) }
+            }
             get("/historial") {
-                call.operacionWeb(Role.CIUDADANO) { historial(repo, it, it) }
+                call.operacionAutenticada(Role.CIUDADANO) { historial(repo, it, it.id) }
             }
             get("/{id}") {
-                call.operacionWeb(Role.CIUDADANO) { detalle(repo, it) }
+                call.operacionAutenticada(Role.CIUDADANO) { detalle(repo, it) }
             }
             put("/{id}/cancelar") {
-                call.operacionWeb(Role.CIUDADANO) { cancelar(repo, it) }
+                call.operacionAutenticada(Role.CIUDADANO) { cancelar(repo, it) }
             }
         }
     }
 
     authenticate("auth-web-jwt") {
+        get("/api/web/acopio/beneficios") {
+            call.operacionAutenticada(Role.ACOPIO) { listarBeneficios(repo, it, soloDisponibles = true) }
+        }
         route("/api/web/admin/beneficios") {
             get {
-                call.operacionWeb(Role.ADMINISTRADOR) { listarBeneficios(repo, it) }
+                call.operacionAutenticada(Role.ADMINISTRADOR) { listarBeneficios(repo, it) }
             }
             get("/{id}") {
-                call.operacionWeb(Role.ADMINISTRADOR) { respond(repo.buscarBeneficio(it, idRuta())) }
+                call.operacionAutenticada(Role.ADMINISTRADOR) { respond(repo.buscarBeneficio(it, idRuta())) }
             }
             post {
-                call.operacionWeb(Role.ADMINISTRADOR) { actor ->
+                call.operacionAutenticada(Role.ADMINISTRADOR) { actor ->
                     val datos = receive<CrearBeneficioRequest>()
                     respond(HttpStatusCode.Created, repo.crear(
                         actor, datos.nombre, datos.descripcion, costoBeneficio(datos.puntosRequeridos), datos.stockInicial
@@ -85,7 +97,7 @@ fun Route.beneficioRoutes() {
                 }
             }
             put("/{id}") {
-                call.operacionWeb(Role.ADMINISTRADOR) { actor ->
+                call.operacionAutenticada(Role.ADMINISTRADOR) { actor ->
                     val id = idRuta()
                     val datos = receive<EditarBeneficioRequest>()
                     respond(repo.editar(actor, id, datos.nombre, datos.descripcion,
@@ -93,13 +105,19 @@ fun Route.beneficioRoutes() {
                 }
             }
             put("/{id}/desactivar") {
-                call.operacionWeb(Role.ADMINISTRADOR) { actor ->
+                call.operacionAutenticada(Role.ADMINISTRADOR) { actor ->
                     val id = idRuta()
                     respond(repo.desactivar(actor, id, motivoRequerido(receive<MotivoRequest>().motivo)))
                 }
             }
+            put("/{id}/reactivar") {
+                call.operacionAutenticada(Role.ADMINISTRADOR) { actor ->
+                    val id = idRuta()
+                    respond(repo.reactivar(actor, id, motivoRequerido(receive<MotivoRequest>().motivo)))
+                }
+            }
             put("/{id}/stock") {
-                call.operacionWeb(Role.ADMINISTRADOR) { actor ->
+                call.operacionAutenticada(Role.ADMINISTRADOR) { actor ->
                     val id = idRuta()
                     val datos = receive<AjustarStockRequest>()
                     respond(repo.ajustarStock(actor, id, datos.variacion, motivoRequerido(datos.motivo)))
@@ -107,28 +125,32 @@ fun Route.beneficioRoutes() {
             }
         }
         route("/api/web/admin/canjes") {
+            get("/saldo") {
+                call.operacionAutenticada(Role.ADMINISTRADOR) { respond(repo.saldo(it, titularCanje())) }
+            }
+            get("/movimientos") {
+                call.operacionAutenticada(Role.ADMINISTRADOR) { listarMovimientos(repo, it, titularCanje()) }
+            }
             get {
-                call.operacionWeb(Role.ADMINISTRADOR) { actor ->
-                    val usuario = idPositivo(request.queryParameters["idUsuario"])
-                        ?: entradaInvalida("Indica idUsuario")
-                    historial(repo, actor, usuario)
+                call.operacionAutenticada(Role.ADMINISTRADOR) { actor ->
+                    historial(repo, actor, titularCanje())
                 }
             }
             get("/{id}") {
-                call.operacionWeb(Role.ADMINISTRADOR) { detalle(repo, it) }
+                call.operacionAutenticada(Role.ADMINISTRADOR) { detalle(repo, it) }
             }
             put("/{id}/confirmar") {
-                call.operacionWeb(Role.ADMINISTRADOR) { respond(repo.confirmar(it, idRuta())) }
+                call.operacionAutenticada(Role.ADMINISTRADOR) { respond(repo.confirmar(it, idRuta())) }
             }
             put("/{id}/cancelar") {
-                call.operacionWeb(Role.ADMINISTRADOR) { cancelar(repo, it) }
+                call.operacionAutenticada(Role.ADMINISTRADOR) { cancelar(repo, it) }
             }
         }
     }
 }
 
-internal suspend fun ApplicationCall.listarBeneficios(
-    repo: BeneficioRepository, actor: Long, soloDisponibles: Boolean = false
+private suspend fun ApplicationCall.listarBeneficios(
+    repo: BeneficioRepository, actor: ActorOperacion, soloDisponibles: Boolean = false
 ) {
     val query = request.queryParameters
     val disponibles = query["soloDisponibles"]?.let {
@@ -138,24 +160,38 @@ internal suspend fun ApplicationCall.listarBeneficios(
         idPositivo(query["despuesDeId"]), limite(query["limite"])))
 }
 
-private suspend fun ApplicationCall.historial(repo: BeneficioRepository, actor: Long, usuario: Long) {
+private suspend fun ApplicationCall.historial(repo: BeneficioRepository, actor: ActorOperacion, usuario: Long) {
     val query = request.queryParameters
     val estado = query["estado"]
     if (estado != null && estado !in setOf("PENDIENTE", "CONFIRMADO", "CANCELADO")) {
         entradaInvalida("Estado de canje inválido")
     }
-    val antesFecha = fecha(query["antesDeFecha"])
-    val antesId = idPositivo(query["antesDeId"])
-    if ((antesFecha == null) != (antesId == null)) entradaInvalida("Envía ambos campos del cursor")
+    val (antesFecha, antesId) = cursorCanje()
     respond(repo.obtenerHistorialCanjes(actor, usuario, estado, antesFecha, antesId, limite(query["limite"])))
 }
 
-private suspend fun ApplicationCall.detalle(repo: BeneficioRepository, actor: Long) {
+private suspend fun ApplicationCall.listarMovimientos(repo: BeneficioRepository, actor: ActorOperacion, titular: Long) {
+    val (antesFecha, antesId) = cursorCanje()
+    respond(repo.movimientos(actor, titular, antesFecha, antesId, limite(request.queryParameters["limite"])))
+}
+
+private fun ApplicationCall.cursorCanje(): Pair<OffsetDateTime?, Long?> {
+    val query = request.queryParameters
+    val antesFecha = fecha(query["antesDeFecha"])
+    val antesId = idPositivo(query["antesDeId"])
+    if ((antesFecha == null) != (antesId == null)) entradaInvalida("Envía ambos campos del cursor")
+    return antesFecha to antesId
+}
+
+private fun ApplicationCall.titularCanje(): Long =
+    idPositivo(request.queryParameters["idUsuario"]) ?: entradaInvalida("Indica idUsuario")
+
+private suspend fun ApplicationCall.detalle(repo: BeneficioRepository, actor: ActorOperacion) {
     val canje = repo.buscarCanje(actor, idRuta())
     if (canje == null) errorWeb(HttpStatusCode.NotFound, "Canje no encontrado") else respond(canje)
 }
 
-private suspend fun ApplicationCall.cancelar(repo: BeneficioRepository, actor: Long) {
+private suspend fun ApplicationCall.cancelar(repo: BeneficioRepository, actor: ActorOperacion) {
     val id = idRuta()
     respond(repo.cancelar(actor, id, motivoRequerido(receive<MotivoRequest>().motivo)))
 }

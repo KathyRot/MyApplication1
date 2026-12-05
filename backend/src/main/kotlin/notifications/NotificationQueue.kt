@@ -1,5 +1,7 @@
 package com.ecosuma.notifications
 
+import com.ecosuma.data.trabajo
+import com.ecosuma.database.SecurityJdbc
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationStopping
 import java.sql.SQLException
@@ -21,43 +23,38 @@ internal interface ColaNotificaciones {
     suspend fun purgar()
 }
 
-internal class ColaPostgres : ColaNotificaciones {
-    override suspend fun reclamar(limite: Int) = conexion007 { c ->
-        c.consultar007("SELECT * FROM public.reclamar_envios_notificacion(?)", limite) {
+internal class ColaPostgres(private val jdbc: SecurityJdbc = SecurityJdbc()) : ColaNotificaciones {
+    override suspend fun reclamar(limite: Int) =
+        jdbc.trabajo("SELECT * FROM ecosuma_worker.reclamar_envios_notificacion(?)", limite) {
             ReservaEnvio(it.getLong("id_envio"), it.getObject("id_reserva", UUID::class.java))
         }
-    }
 
-    override suspend fun iniciar(reserva: ReservaEnvio) = conexion007 { c ->
-        c.consultar007("SELECT * FROM public.iniciar_intento_envio(?, ?)", reserva.id, reserva.reserva) {
-            if (it.getString("estado") == "OMITIDO") null
-            else DestinoEnvio(it.getString("token_fcm"),
-                it.getObject("id_publico", UUID::class.java), it.getString("canal_android"))
+    override suspend fun iniciar(reserva: ReservaEnvio) =
+        jdbc.trabajo("SELECT * FROM ecosuma_worker.iniciar_intento_envio(?, ?)", reserva.id, reserva.reserva) {
+            when (it.getString("estado")) {
+                "PROCESANDO" -> DestinoEnvio(it.getString("token_fcm"),
+                    it.getObject("id_publico", UUID::class.java), it.getString("canal_android"))
+                "OMITIDO" -> null
+                else -> error("Estado de intento de envío inesperado")
+            }
         }.single()
-    }
 
     override suspend fun resolver(reserva: ReservaEnvio, resultado: ResultadoEnvioDispositivo) {
-        conexion007 { c ->
-            c.consultar007("SELECT * FROM public.registrar_resultado_envio(?, ?, ?, ?, ?, ?, ?)",
-                reserva.id, reserva.reserva, resultado.estado.name, resultado.mensajeId,
-                resultado.codigoError, null, resultado.noReintentarAntes) { Unit }.single()
-        }
+        jdbc.trabajo("SELECT * FROM ecosuma_worker.registrar_resultado_envio(?, ?, ?, ?::text, ?::text, NULL::text, ?::timestamptz)",
+            reserva.id, reserva.reserva, resultado.estado.name, resultado.mensajeId,
+            resultado.codigoError, resultado.noReintentarAntes) { Unit }.single()
     }
 
     override suspend fun recuperar() {
-        conexion007 { c ->
-            c.consultar007("SELECT * FROM public.recuperar_reservas_envio_vencidas(?)", 50) { Unit }.single()
-        }
+        jdbc.trabajo("SELECT * FROM ecosuma_worker.recuperar_reservas_envio_vencidas(?)", 50) { Unit }.single()
     }
 
     override suspend fun purgar() {
-        // Acotar cada transacción y continuar mientras se elimine un lote completo.
         do {
-            val mas = conexion007 { c ->
-                c.consultar007("SELECT * FROM public.purgar_notificaciones_vencidas(?)", 1000) {
-                    maxOf(it.getInt(1), it.getInt(2), it.getInt(3)) >= 1000
-                }.single()
-            }
+            val mas = jdbc.trabajo("SELECT * FROM ecosuma_worker.purgar_notificaciones_vencidas(?)", 1000) {
+                maxOf(it.getInt("notificaciones_eliminadas"), it.getInt("envios_eliminados"),
+                    it.getInt("dispositivos_eliminados")) >= 1000
+            }.single()
         } while (mas)
     }
 }

@@ -1,7 +1,8 @@
 package com.ecosuma
 
 import com.ecosuma.data.PostgresUser
-import java.math.BigDecimal
+import com.ecosuma.database.JdbcPool
+import com.ecosuma.database.SecurityJdbc
 import com.ecosuma.models.Role
 import com.ecosuma.notifications.*
 import com.ecosuma.routes.notificationRoutes
@@ -31,14 +32,18 @@ class Notification007Test {
 
     @Test
     fun jwtMovilVigenteYAislaLecturaYAnuncios() = testApplication {
-        val repo = NotificationRepository {
+        val repo = NotificationRepository(SecurityJdbc { pool ->
+            assertEquals(JdbcPool.API, pool)
             jdbc { sql, args ->
+                assertTrue(sql.contains("ecosuma_operacion."))
                 when {
-                    "FROM public.usuarios" in sql -> mapOf(1 to 2L)
-                    "FROM public.anuncios_destacados" in sql -> {
-                        if ("ORDER BY id_anuncio DESC" in sql) {
-                            assertEquals(mapOf(1 to false, 2 to false, 3 to 15L, 4 to 15L, 5 to 5), args)
-                        } else if (args[1] != 9L) return@jdbc null
+                    "listar_anuncios_gestion" in sql -> {
+                        assertEquals(4L, args[1])
+                        assertEquals(2L, args[2])
+                        if ("NULL::bigint, ?" !in sql) error(sql)
+                        if (args.size == 6) {
+                            assertEquals(mapOf<Int, Any?>(1 to 4L, 2 to 2L, 3 to false, 4 to null, 5 to null, 6 to 100), args)
+                        } else if (args[3] != 9L) return@jdbc null
                         mapOf("id_anuncio" to 9L, "titulo" to "Borrador", "mensaje" to "Texto",
                             "activo" to false, "cancelado" to false, "prioridad" to 0,
                             "fecha_inicio" to fecha, "requiere_confirmacion" to false,
@@ -46,17 +51,20 @@ class Notification007Test {
                     }
                     "obtener_notificacion" in sql -> {
                         assertEquals(publico, args[2])
+                        assertEquals(2L, args[3])
                         if (args[1] != 1L) throw SQLException("privado", "P0002")
                         mapOf("id_notificacion" to 7L, "id_publico" to publico.toString(),
                             "tipo" to "AVISO_IMPORTANTE", "titulo" to "Aviso", "mensaje" to "Privado",
                             "modulo_destino" to "informacion", "fecha_creacion" to fecha)
                     }
                     "marcar_notificacion_leida" in sql -> {
+                        assertEquals(2L, args[3])
                         if (args[1] != 1L) throw SQLException("privado", "P0002")
                         eventos.add("lectura")
                         mapOf(1 to fecha)
                     }
                     "confirmar_anuncio_destacado" in sql -> {
+                        assertEquals(2L, args[4])
                         if (args[3] != 2L) throw SQLException("versión antigua", "P0705")
                         eventos.add("confirmación")
                         mapOf(1 to fecha)
@@ -64,7 +72,7 @@ class Notification007Test {
                     else -> error(sql)
                 }
             }
-        }
+        })
         application {
             configureSerialization()
             configureStatusPages()
@@ -129,9 +137,11 @@ class Notification007Test {
     @Test
     fun dispositivosDeleganPruebaDeControlYVersionAMigracion() = runBlocking {
         var entradas = 0
-        val repo = NotificationRepository {
+        val repo = NotificationRepository(SecurityJdbc { pool ->
+            assertEquals(JdbcPool.API, pool)
             jdbc { sql, args ->
                 entradas++
+                assertTrue(sql.contains("ecosuma_operacion."))
                 assertEquals(9L, args[1])
                 when {
                     "registrar_dispositivo" in sql -> {
@@ -142,6 +152,7 @@ class Notification007Test {
                         mapOf("id_dispositivo" to 45L, "version_vinculacion" to 1L, "primer_inicio" to false)
                     }
                     "reasignar_instalacion" in sql -> {
+                        assertEquals(2L, args[5])
                         assertEquals(45L, args[6])
                         assertEquals(1L, args[7])
                         throw SQLException("detalle con credencial sensible", "P0702")
@@ -155,13 +166,14 @@ class Notification007Test {
                     }
                     "desvincular_dispositivo" in sql -> {
                         assertEquals(45L, args[2])
+                        assertEquals(2L, args[4])
                         assertContentEquals(ByteArray(32) { 7 }, args[5] as ByteArray)
                         mapOf(1 to (args[3] == 2L))
                     }
                     else -> error(sql)
                 }
             }
-        }
+        })
         val sesion = SesionNotificaciones(9, 2)
         val registro = InstalacionRequest(instalacion.toString(), credencial, "fcm-simulado")
         assertFalse(repo.registrar(sesion, registro, false).primerInicio)

@@ -3,8 +3,6 @@ package com.ecosuma.routes
 
 import com.ecosuma.data.PostgresUserRepository
 import com.ecosuma.data.LoginChannel
-import com.ecosuma.database.DatabaseFactory
-import com.ecosuma.database.JdbcPool
 import com.ecosuma.notifications.NotificationRepository
 import com.ecosuma.notifications.SesionNotificaciones
 import com.ecosuma.notifications.notificacionesHabilitadas
@@ -174,7 +172,7 @@ private suspend fun procesarInicioSesion(
                 )
                 return@responderErrores007
             }
-            NotificationRepository { DatabaseFactory.getConnection(JdbcPool.API) }
+            NotificationRepository()
                 .registrar(SesionNotificaciones(user.id, user.versionToken), instalacion, login = true)
         } else null
 

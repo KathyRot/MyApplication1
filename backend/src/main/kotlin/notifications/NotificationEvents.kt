@@ -1,8 +1,13 @@
 package com.ecosuma.notifications
 
+import com.ecosuma.database.DatabaseFactory
+import com.ecosuma.models.Role
 import java.sql.Connection
+import java.sql.ResultSet
 import java.sql.SQLException
 import java.time.OffsetDateTime
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal fun <T> Connection.transaccion007(operacion: () -> T): T {
     autoCommit = false
@@ -62,4 +67,36 @@ internal fun Connection.notificarPassword007(usuario: Long) {
     }.single()
     notificarEvento007(usuario, TipoNotificacion.PASSWORD_CHANGED, null,
         "PASSWORD_CHANGED:$usuario:$version", fecha)
+}
+
+internal fun <T> Connection.consultar007(
+    sql: String, vararg args: Any?, mapear: (ResultSet) -> T
+): List<T> = prepareStatement(sql).use { statement ->
+    args.forEachIndexed { i, valor ->
+        if (valor is ByteArray) statement.setBytes(i + 1, valor)
+        else statement.setObject(i + 1, valor)
+    }
+    statement.executeQuery().use { filas ->
+        buildList { while (filas.next()) add(mapear(filas)) }
+    }
+}
+
+internal suspend fun <T> conexion007(
+    conectar: () -> Connection = DatabaseFactory::getConnection,
+    operacion: (Connection) -> T
+): T = withContext(Dispatchers.IO) {
+    try {
+        conectar().use(operacion)
+    } catch (e: SQLException) {
+        // Los detalles del servidor pueden contener parámetros JDBC.
+        throw SQLException("Error PostgreSQL 007", e.sqlState)
+    }
+}
+
+internal fun Connection.verificarSesion007(sesion: SesionNotificaciones, rol: Role) {
+    val vigente = consultar007("""
+        SELECT version_token FROM public.usuarios
+        WHERE id_usuario = ? AND activo AND rol = ? FOR SHARE
+        """.trimIndent(), sesion.usuario, rol.name) { it.getLong(1) }.singleOrNull()
+    if (vigente != sesion.version) throw SQLException("Sesión obsoleta", "P0701")
 }

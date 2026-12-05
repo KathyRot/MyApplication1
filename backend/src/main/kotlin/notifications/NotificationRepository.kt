@@ -1,15 +1,16 @@
 package com.ecosuma.notifications
 
-import com.ecosuma.database.DatabaseFactory
-import com.ecosuma.models.Role
+import com.ecosuma.data.filasOperacion
+import com.ecosuma.data.operacion
+import com.ecosuma.database.JdbcPool
+import com.ecosuma.database.SecurityJdbc
 import java.sql.Connection
 import java.sql.ResultSet
 import java.sql.SQLException
 import java.time.OffsetDateTime
 import java.util.Base64
 import java.util.UUID
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import java.util.TreeMap
 import kotlinx.serialization.Serializable
 
 internal fun notificacionesHabilitadas() =
@@ -108,41 +109,7 @@ private fun validarToken(token: String) =
     validar007(token.isNotBlank() && token.length <= 1024 &&
         token.toByteArray(Charsets.UTF_8).size <= 1024 && token.none { it.isWhitespace() || it.isISOControl() })
 
-internal fun <T> Connection.consultar007(
-    sql: String, vararg args: Any?, mapear: (ResultSet) -> T
-): List<T> = prepareStatement(sql).use { statement ->
-    args.forEachIndexed { i, valor ->
-        if (valor is ByteArray) statement.setBytes(i + 1, valor)
-        else statement.setObject(i + 1, valor)
-    }
-    statement.executeQuery().use { filas ->
-        buildList { while (filas.next()) add(mapear(filas)) }
-    }
-}
-
-internal suspend fun <T> conexion007(
-    conectar: () -> Connection = DatabaseFactory::getConnection,
-    operacion: (Connection) -> T
-): T = withContext(Dispatchers.IO) {
-    try {
-        conectar().use(operacion)
-    } catch (e: SQLException) {
-        // Los detalles del servidor pueden contener parámetros JDBC.
-        throw SQLException("Error PostgreSQL 007", e.sqlState)
-    }
-}
-
-internal fun Connection.verificarSesion007(sesion: SesionNotificaciones, rol: Role) {
-    val vigente = consultar007("""
-        SELECT version_token FROM public.usuarios
-        WHERE id_usuario = ? AND activo AND rol = ? FOR SHARE
-        """.trimIndent(), sesion.usuario, rol.name) { it.getLong(1) }.singleOrNull()
-    if (vigente != sesion.version) throw SQLException("Sesión obsoleta", "P0701")
-}
-
-internal class NotificationRepository(
-    private val conectar: () -> Connection = DatabaseFactory::getConnection
-) {
+internal class NotificationRepository(private val jdbc: SecurityJdbc = SecurityJdbc()) {
     suspend fun registrar(sesion: SesionNotificaciones, datos: InstalacionRequest, login: Boolean): VinculacionDto {
         val uuid = uuid007(datos.idInstalacion)
         validarToken(datos.tokenFcm)
@@ -153,14 +120,12 @@ internal class NotificationRepository(
             (login && id != null && id > 0 && version != null && version > 0))
         val credencial = credencial007(datos.credencial)
         try {
-            return conexion007(conectar) { c ->
-                if (login && (datos.reasignar || id != null)) {
-                    c.consultar007("SELECT * FROM ecosuma_operacion.reasignar_instalacion_usuario(?, ?, ?, ?, ?, ?, ?)",
-                        sesion.usuario, uuid, credencial, datos.tokenFcm, sesion.version, id, version, mapear = ::vinculo)
-                } else {
-                    c.consultar007("SELECT * FROM ecosuma_operacion.registrar_dispositivo_usuario(?, ?, ?, ?, ?, ?)",
-                        sesion.usuario, uuid, credencial, datos.tokenFcm, sesion.version, login, mapear = ::vinculo)
-                }.single()
+            return if (login && (datos.reasignar || id != null)) {
+                jdbc.operacion("SELECT * FROM ecosuma_operacion.reasignar_instalacion_usuario(?, ?, ?, ?, ?, ?::bigint, ?::bigint)",
+                    sesion.usuario, uuid, credencial, datos.tokenFcm, sesion.version, id, version, convertir = ::vinculo).single()
+            } else {
+                jdbc.operacion("SELECT * FROM ecosuma_operacion.registrar_dispositivo_usuario(?, ?, ?, ?, ?, ?)",
+                    sesion.usuario, uuid, credencial, datos.tokenFcm, sesion.version, login, convertir = ::vinculo).single()
             }
         } finally {
             credencial.fill(0)
@@ -172,12 +137,10 @@ internal class NotificationRepository(
         validarToken(datos.tokenFcm)
         val credencial = credencial007(datos.credencial)
         try {
-            return conexion007(conectar) { c ->
-                c.consultar007("SELECT * FROM public.rotar_token_dispositivo(?, ?, ?, ?, ?, ?)",
-                    sesion.usuario, id, datos.versionVinculacion, sesion.version, credencial, datos.tokenFcm) {
-                    VinculacionDto(it.getLong("id_dispositivo"), it.getLong("version_vinculacion"))
-                }.single()
-            }
+            return jdbc.operacion("SELECT * FROM ecosuma_operacion.rotar_token_dispositivo(?, ?, ?, ?, ?, ?)",
+                sesion.usuario, id, datos.versionVinculacion, sesion.version, credencial, datos.tokenFcm) {
+                VinculacionDto(it.getLong("id_dispositivo"), it.getLong("version_vinculacion"))
+            }.single()
         } finally {
             credencial.fill(0)
         }
@@ -187,108 +150,99 @@ internal class NotificationRepository(
         validar007(id > 0 && datos.versionVinculacion > 0)
         val credencial = credencial007(datos.credencial)
         try {
-            return conexion007(conectar) { c ->
-                c.consultar007("SELECT public.desvincular_dispositivo_usuario(?, ?, ?, ?, ?)",
-                    sesion.usuario, id, datos.versionVinculacion, sesion.version, credencial) {
-                    it.getBoolean(1)
-                }.single()
-            }
+            return jdbc.operacion("SELECT ecosuma_operacion.desvincular_dispositivo_usuario(?, ?, ?, ?, ?)",
+                sesion.usuario, id, datos.versionVinculacion, sesion.version, credencial) { it.getBoolean(1) }.single()
         } finally {
             credencial.fill(0)
         }
     }
 
-    // La 007 verifica el actor. Mantener el bloqueo de su sesión hasta terminar la consulta.
-    private suspend fun <T> conSesion(
-        sesion: SesionNotificaciones, rol: Role = Role.CIUDADANO, operacion: (Connection) -> T
-    ): T =
-        conexion007(conectar) { c ->
-            c.transaccion007 {
-                c.verificarSesion007(sesion, rol)
-                operacion(c)
-            }
-        }
-
     suspend fun listar(s: SesionNotificaciones, noLeidas: Boolean, fecha: OffsetDateTime?, id: Long?, limite: Int) =
-        conSesion(s) { c ->
-            c.consultar007("SELECT * FROM public.listar_notificaciones(?, ?, ?, ?, ?)",
-                s.usuario, noLeidas, fecha, id, limite, mapear = ::notificacion)
-        }
+        jdbc.operacion("SELECT * FROM ecosuma_operacion.listar_notificaciones(?, ?, ?::timestamptz, ?::bigint, ?, ?)",
+            s.usuario, noLeidas, fecha, id, limite, s.version, convertir = ::notificacion)
 
-    suspend fun detalle(s: SesionNotificaciones, id: UUID) = conSesion(s) { c ->
-        c.consultar007("SELECT * FROM public.obtener_notificacion(?, ?)", s.usuario, id, mapear = ::notificacion).single()
-    }
+    suspend fun detalle(s: SesionNotificaciones, id: UUID) =
+        jdbc.operacion("SELECT * FROM ecosuma_operacion.obtener_notificacion(?, ?, ?)",
+            s.usuario, id, s.version, convertir = ::notificacion).single()
 
-    suspend fun contar(s: SesionNotificaciones) = conSesion(s) { c ->
-        c.consultar007("SELECT public.contar_notificaciones_no_leidas(?)", s.usuario) { it.getLong(1) }.single()
-    }
+    suspend fun contar(s: SesionNotificaciones) =
+        jdbc.operacion("SELECT ecosuma_operacion.contar_notificaciones_no_leidas(?, ?)",
+            s.usuario, s.version) { it.getLong(1) }.single()
 
-    suspend fun leer(s: SesionNotificaciones, id: UUID) = conSesion(s) { c ->
-        c.consultar007("SELECT public.marcar_notificacion_leida(?, ?)", s.usuario, id) {
+    suspend fun leer(s: SesionNotificaciones, id: UUID) =
+        jdbc.operacion("SELECT ecosuma_operacion.marcar_notificacion_leida(?, ?, ?)", s.usuario, id, s.version) {
             it.getObject(1, OffsetDateTime::class.java).toString()
         }.single()
-    }
 
     suspend fun anuncios(s: SesionNotificaciones, confirmados: Boolean, prioridad: Int?,
-                         fecha: OffsetDateTime?, id: Long?, limite: Int) = conSesion(s) { c ->
-        c.consultar007("SELECT * FROM public.listar_anuncios_destacados(?, ?, ?, ?, ?, ?)",
-            s.usuario, confirmados, prioridad, fecha, id, limite) {
+                         fecha: OffsetDateTime?, id: Long?, limite: Int) =
+        jdbc.operacion(
+            "SELECT * FROM ecosuma_operacion.listar_anuncios_destacados(?, ?, ?::integer, ?::timestamptz, ?::bigint, ?, ?)",
+            s.usuario, confirmados, prioridad, fecha, id, limite, s.version
+        ) {
             AnuncioDto(it.getLong("id_anuncio"), it.getString("titulo"), it.getString("mensaje"),
                 it.getString("ubicacion"), it.getBoolean("cancelado"), it.getInt("prioridad"),
                 requireNotNull(it.fecha("fecha_inicio")), it.fecha("fecha_fin"), it.getBoolean("requiere_confirmacion"),
                 it.getLong("version_confirmacion"), it.fecha("fecha_confirmacion"))
         }
-    }
 
-    suspend fun confirmar(s: SesionNotificaciones, id: Long, version: Long) = conSesion(s) { c ->
-        c.consultar007("SELECT public.confirmar_anuncio_destacado(?, ?, ?)", s.usuario, id, version) {
-            it.getObject(1, OffsetDateTime::class.java).toString()
-        }.single()
-    }
+    suspend fun confirmar(s: SesionNotificaciones, id: Long, version: Long) =
+        jdbc.operacion("SELECT ecosuma_operacion.confirmar_anuncio_destacado(?, ?, ?, ?)",
+            s.usuario, id, version, s.version) { it.getObject(1, OffsetDateTime::class.java).toString() }.single()
 
     suspend fun listarAnunciosAdmin(s: SesionNotificaciones, activo: Boolean?, antesDeId: Long?, limite: Int) =
-        conSesion(s, Role.ADMINISTRADOR) { c ->
-            c.consultar007("""
-                SELECT id_anuncio, titulo, mensaje, ubicacion, activo, cancelado, prioridad, fecha_inicio,
-                       fecha_fin, requiere_confirmacion, version_confirmacion, revision, fecha_publicacion
-                FROM public.anuncios_destacados
-                WHERE (CAST(? AS boolean) IS NULL OR activo = ?)
-                  AND (CAST(? AS bigint) IS NULL OR id_anuncio < ?)
-                ORDER BY id_anuncio DESC
-                LIMIT ?
-                """.trimIndent(), activo, activo, antesDeId, antesDeId, limite, mapear = ::anuncioAdmin)
+        jdbc.run(JdbcPool.API, transaction = true) { conexion ->
+            // La API HTTP usa ID descendente. La fachada pagina por (fecha_inicio, id_anuncio).
+            conexion.transactionIsolation = Connection.TRANSACTION_REPEATABLE_READ
+            val seleccion = TreeMap<Long, AnuncioAdminDto>()
+            var fecha: OffsetDateTime? = null
+            var id: Long? = null
+            val tamanoLote = 100
+            do {
+                val lote = conexion.filasOperacion(
+                    "SELECT * FROM ecosuma_operacion.listar_anuncios_gestion(?, ?, ?::boolean, ?::timestamptz, ?::bigint, NULL::bigint, ?)",
+                    s.usuario, s.version, activo, fecha, id, tamanoLote, convertir = ::anuncioAdmin
+                )
+                for (anuncio in lote) {
+                    if (antesDeId == null || anuncio.idAnuncio < antesDeId) {
+                        seleccion[anuncio.idAnuncio] = anuncio
+                        if (seleccion.size > limite) seleccion.pollFirstEntry()
+                    }
+                }
+                if (lote.size == tamanoLote) {
+                    fecha = OffsetDateTime.parse(lote.last().fechaInicio)
+                    id = lote.last().idAnuncio
+                }
+            } while (lote.size == tamanoLote)
+            seleccion.descendingMap().values.toList()
         }
 
-    suspend fun detalleAnuncioAdmin(s: SesionNotificaciones, id: Long) = conSesion(s, Role.ADMINISTRADOR) { c ->
-        c.consultar007("""
-            SELECT id_anuncio, titulo, mensaje, ubicacion, activo, cancelado, prioridad, fecha_inicio,
-                   fecha_fin, requiere_confirmacion, version_confirmacion, revision, fecha_publicacion
-            FROM public.anuncios_destacados WHERE id_anuncio = ?
-            """.trimIndent(), id, mapear = ::anuncioAdmin).singleOrNull()
-            ?: throw SQLException("Anuncio inexistente", "P0002")
-    }
+    suspend fun detalleAnuncioAdmin(s: SesionNotificaciones, id: Long) =
+        jdbc.operacion(
+            "SELECT * FROM ecosuma_operacion.listar_anuncios_gestion(?, ?, NULL::boolean, NULL::timestamptz, NULL::bigint, ?, 1)",
+            s.usuario, s.version, id, convertir = ::anuncioAdmin
+        ).singleOrNull() ?: throw SQLException("Anuncio inexistente", "P0002")
 
     suspend fun crearAnuncio(s: SesionNotificaciones, datos: DatosAnuncio) =
-        conSesion(s, Role.ADMINISTRADOR) { c ->
-            c.consultar007("SELECT * FROM public.crear_anuncio_destacado(?, ?, ?, ?, ?, ?, ?, ?)",
-                s.usuario, datos.titulo, datos.mensaje, datos.ubicacion, datos.inicio,
-                datos.fin, datos.prioridad, datos.requiereConfirmacion, mapear = ::anuncioAdmin).single()
-        }
+        jdbc.operacion(
+            "SELECT * FROM ecosuma_operacion.crear_anuncio_destacado(?, ?, ?, ?::text, ?, ?::timestamptz, ?, ?, ?)",
+            s.usuario, datos.titulo, datos.mensaje, datos.ubicacion, datos.inicio,
+            datos.fin, datos.prioridad, datos.requiereConfirmacion, s.version, convertir = ::anuncioAdmin
+        ).single()
 
     suspend fun editarAnuncio(s: SesionNotificaciones, id: Long, revision: Long, datos: DatosAnuncio,
-                              cancelado: Boolean, esencial: Boolean) = conSesion(s, Role.ADMINISTRADOR) { c ->
-        c.consultar007("SELECT * FROM public.editar_anuncio_destacado(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                              cancelado: Boolean, esencial: Boolean) =
+        jdbc.operacion(
+            "SELECT * FROM ecosuma_operacion.editar_anuncio_destacado(?, ?, ?, ?, ?, ?::text, ?, ?::timestamptz, ?, ?, ?, ?, ?)",
             s.usuario, id, revision, datos.titulo, datos.mensaje, datos.ubicacion, datos.inicio,
-            datos.fin, datos.prioridad, datos.requiereConfirmacion, cancelado, esencial,
-            mapear = ::anuncioAdmin).single()
-    }
+            datos.fin, datos.prioridad, datos.requiereConfirmacion, cancelado, esencial, s.version, convertir = ::anuncioAdmin
+        ).single()
 
-    suspend fun publicarAnuncio(s: SesionNotificaciones, id: Long, publicar: Boolean) =
-        conSesion(s, Role.ADMINISTRADOR) { c ->
-            val sql = if (publicar) "SELECT * FROM public.publicar_anuncio_destacado(?, ?)"
-                else "SELECT * FROM public.desactivar_anuncio_destacado(?, ?)"
-            c.consultar007(sql, s.usuario, id, mapear = ::anuncioAdmin).single()
-        }
+    suspend fun publicarAnuncio(s: SesionNotificaciones, id: Long, publicar: Boolean): AnuncioAdminDto {
+        val sql = if (publicar) "SELECT * FROM ecosuma_operacion.publicar_anuncio_destacado(?, ?, ?)"
+            else "SELECT * FROM ecosuma_operacion.desactivar_anuncio_destacado(?, ?, ?)"
+        return jdbc.operacion(sql, s.usuario, id, s.version, convertir = ::anuncioAdmin).single()
+    }
 
     private fun anuncioAdmin(r: ResultSet) = AnuncioAdminDto(
         r.getLong("id_anuncio"), r.getString("titulo"), r.getString("mensaje"), r.getString("ubicacion"),
