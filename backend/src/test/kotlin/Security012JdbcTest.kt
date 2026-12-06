@@ -143,6 +143,7 @@ class Security012JdbcTest {
         environment { config = MapApplicationConfig() }
         application {
             configureSerialization()
+            instalarAutenticacion { _, _, _ -> false }
             routing { authRoutes(PostgresUserRepository(fake.jdbc)) }
         }
 

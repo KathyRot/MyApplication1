@@ -1,16 +1,10 @@
 package com.ecosuma
 
-import com.ecosuma.routes.authRoutes
 import com.ecosuma.security.FirebaseIdentityVerifier
 import com.ecosuma.security.ResultadoIdentidadFirebase
 import com.google.firebase.ErrorCode
 import com.google.firebase.auth.AuthErrorCode
 import com.google.firebase.auth.FirebaseAuthException
-import io.ktor.client.request.post
-import io.ktor.http.HttpStatusCode
-import io.ktor.server.config.MapApplicationConfig
-import io.ktor.server.routing.routing
-import io.ktor.server.testing.testApplication
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -91,16 +85,6 @@ class FirebaseIdentityVerifierTest {
         val cancelado = FirebaseIdentityVerifier(proyecto, reloj) { _, _ -> throw CancellationException() }
         assertFailsWith<CancellationException> { cancelado.verificar(token) }
         Unit
-    }
-
-    @Test
-    fun lasRutasGoogleAunNoSePublican() = testApplication {
-        environment { config = MapApplicationConfig() }
-        application { routing { authRoutes() } }
-
-        for (ruta in listOf("/api/auth/google/login", "/api/auth/google/registro", "/api/auth/google/vincular")) {
-            assertEquals(HttpStatusCode.NotFound, client.post(ruta).status)
-        }
     }
 
     private fun claims(): Map<String, Any?> = mapOf(

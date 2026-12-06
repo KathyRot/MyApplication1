@@ -6,7 +6,7 @@ import java.sql.Connection
 import java.net.URI
 
 internal enum class JdbcPool(val schemas: Set<String>, val signatures: Int) {
-    API(setOf("ecosuma_api", "ecosuma_operacion", "ecosuma_estadisticas"), 114),
+    API(setOf("ecosuma_api", "ecosuma_operacion", "ecosuma_estadisticas"), 119),
     WORKER(setOf("ecosuma_worker"), 14),
     CORREO(setOf("ecosuma_correo"), 3)
 }
@@ -154,7 +154,13 @@ private fun verificarCapacidad(connection: Connection, pool: JdbcPool, user: Str
             "ecosuma_operacion.reasignar_instalacion_usuario(bigint,uuid,bytea,text,bigint,bigint,bigint)",
             "ecosuma_operacion.consultar_preferencias_notificaciones(bigint,bigint)",
             "ecosuma_operacion.actualizar_preferencia_notificacion(bigint,bigint,text,boolean,bigint)",
-            "ecosuma_operacion.marcar_notificaciones_leidas(bigint,bigint,uuid)"
+            "ecosuma_operacion.marcar_notificaciones_leidas(bigint,bigint,uuid)",
+            "ecosuma_api.iniciar_sesion_google(text,text)",
+            "ecosuma_api.registrar_ciudadano_google(text,text,text,text,text)",
+            "ecosuma_api.vincular_google(bigint,text,text,bigint)",
+            "ecosuma_api.obtener_personalizacion(bigint,bigint)",
+            "ecosuma_api.actualizar_personalizacion(bigint,bigint,text,text,text,text,text[],text,bigint)",
+            "ecosuma_operacion.obtener_mi_centro(bigint,bigint)"
         )
         JdbcPool.WORKER -> listOf(
             "ecosuma_worker.reclamar_eventos_outbox(integer)",

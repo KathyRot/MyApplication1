@@ -2,10 +2,22 @@
 package com.ecosuma.security
 
 import at.favre.lib.crypto.bcrypt.BCrypt
+import java.security.SecureRandom
 
 object PasswordService {
 
     private const val COST = 12
+    private val random = SecureRandom()
+
+    internal fun hashSecretoAleatorio(): String {
+        val secreto = ByteArray(32)
+        return try {
+            random.nextBytes(secreto)
+            BCrypt.with(BCrypt.Version.VERSION_2Y).hash(COST, secreto).decodeToString()
+        } finally {
+            secreto.fill(0)
+        }
+    }
 
     // Generar un hash seguro de la contrasena
     fun hash(password: String): String {

@@ -53,6 +53,7 @@ data class CambiarPasswordRequest(
 fun Route.perfilRoutes() {
 
     val perfilRepository = PerfilRepository()
+    personalizacionRoutes()
 
     authenticate("auth-jwt") {
 

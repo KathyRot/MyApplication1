@@ -6,6 +6,7 @@ import com.ecosuma.database.SecurityJdbc
 import com.ecosuma.database.fila
 import com.ecosuma.models.Role
 import com.ecosuma.security.PasswordService
+import java.sql.Connection
 import java.sql.ResultSet
 import java.time.OffsetDateTime
 import kotlinx.coroutines.Dispatchers
@@ -54,11 +55,12 @@ internal class PostgresUserRepository(private val jdbc: SecurityJdbc = SecurityJ
     }
 
     suspend fun verificarSesion(id: Long, role: String, version: Long): Boolean = jdbc.run(JdbcPool.API) {
-        it.fila("SELECT ecosuma_api.verificar_sesion(?, ?, ?)", id, role, version) { row ->
-            row.getBoolean(1)
-        } == true
+        it.verificarSesion(id, role, version)
     }
 }
+
+internal fun Connection.verificarSesion(id: Long, rol: String, version: Long): Boolean =
+    fila("SELECT ecosuma_api.verificar_sesion(?, ?, ?)", id, rol, version) { it.getBoolean(1) } == true
 
 internal data class IdentidadJwt(val role: String, val activo: Boolean, val version: Long)
 

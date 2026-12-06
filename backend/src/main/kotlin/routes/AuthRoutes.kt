@@ -21,8 +21,12 @@ import io.ktor.server.routing.route
 
 fun Route.authRoutes() = authRoutes(PostgresUserRepository())
 
-internal fun Route.authRoutes(userRepository: PostgresUserRepository) {
+internal fun Route.authRoutes(
+    userRepository: PostgresUserRepository,
+    google: GoogleAuth = GoogleAuth()
+) {
     route("/api/auth") {
+        googleAuthRoutes(google)
 
         // Inicio de sesión exclusivo para la aplicación móvil
         post("/login") {
