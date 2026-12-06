@@ -20,6 +20,8 @@ import kotlinx.serialization.Serializable
 
 @Serializable private data class NoLeidasDto(val noLeidas: Long)
 @Serializable private data class LecturaDto(val fechaLectura: String)
+@Serializable private data class ActualizarPreferenciaRequest(val habilitada: Boolean, val revisionEsperada: Long)
+@Serializable private data class LecturaMasivaRequest(val idOperacion: String)
 @Serializable private data class ConfirmarAnuncioRequest(val versionConfirmacion: Long)
 @Serializable private data class ConfirmacionDto(val fechaConfirmacion: String)
 
@@ -72,6 +74,24 @@ internal fun Route.notificationRoutes(repo: NotificationRepository = Notificatio
             }
         }
         route("/api/notificaciones") {
+            get("/preferencias") {
+                call.operacion007 { call.respond(repo.preferencias(it)) }
+            }
+            put("/preferencias/{categoria}") {
+                call.operacion007 {
+                    val datos = call.receive<ActualizarPreferenciaRequest>()
+                    validar007(datos.revisionEsperada >= 0)
+                    call.respond(repo.actualizarPreferencia(
+                        it, call.parameters["categoria"].orEmpty(), datos.habilitada, datos.revisionEsperada
+                    ))
+                }
+            }
+            post("/leer-todas") {
+                call.operacion007 {
+                    val id = uuid007(call.receive<LecturaMasivaRequest>().idOperacion)
+                    call.respond(repo.leerTodas(it, id))
+                }
+            }
             get {
                 call.operacion007 {
                     val fecha = call.fecha007("antesDeFecha")
@@ -180,6 +200,7 @@ internal suspend fun ApplicationCall.responderErrores007(bloque: suspend () -> U
             "P0804", "P0904" -> "El vínculo o la vigencia del anuncio es incompatible"
             "P0805", "P0905" -> "La clave de alta ya se usó con otros datos"
             "P0906" -> "Se requiere un centro de acopio elegible"
+            "P1301" -> "La revisión de la preferencia cambió. Consulta las preferencias nuevamente"
             else -> null
         }
         error007(when (e.sqlState) {
@@ -188,7 +209,7 @@ internal suspend fun ApplicationCall.responderErrores007(bloque: suspend () -> U
             "42501" -> HttpStatusCode.Forbidden
             "P0002" -> HttpStatusCode.NotFound
             "P0702", "P0705", "P0707", "P0801", "P0802", "P0804", "P0805",
-            "P0901", "P0902", "P0904", "P0905", "23505" -> HttpStatusCode.Conflict
+            "P0901", "P0902", "P0904", "P0905", "P1301", "23505" -> HttpStatusCode.Conflict
             "P0803", "P0903", "P0906", "23503" -> HttpStatusCode.UnprocessableEntity
             "55P03", "40P01", "40001" -> HttpStatusCode.ServiceUnavailable
             else -> throw e

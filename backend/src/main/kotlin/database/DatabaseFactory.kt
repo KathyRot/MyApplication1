@@ -6,7 +6,7 @@ import java.sql.Connection
 import java.net.URI
 
 internal enum class JdbcPool(val schemas: Set<String>, val signatures: Int) {
-    API(setOf("ecosuma_api", "ecosuma_operacion", "ecosuma_estadisticas"), 111),
+    API(setOf("ecosuma_api", "ecosuma_operacion", "ecosuma_estadisticas"), 114),
     WORKER(setOf("ecosuma_worker"), 9),
     CORREO(setOf("ecosuma_correo"), 3)
 }
@@ -74,6 +74,9 @@ internal fun configuracionesJdbc(env: (String) -> String?): Map<JdbcPool, Hikari
             password = secret
             driverClassName = "org.postgresql.Driver"
             addDataSourceProperty("logServerErrorDetail", "false")
+            if (pool == JdbcPool.API || pool == JdbcPool.WORKER) {
+                transactionIsolation = "TRANSACTION_READ_COMMITTED"
+            }
             maximumPoolSize = 5
             minimumIdle = 1
             connectionTimeout = 30_000
@@ -148,7 +151,10 @@ private fun verificarCapacidad(connection: Connection, pool: JdbcPool, user: Str
             "ecosuma_api.registrar_resultado_codigo(bigint,bigint,text,text)",
             "ecosuma_api.restablecer_password_por_token(text,text)",
             "ecosuma_operacion.registrar_dispositivo_usuario(bigint,uuid,bytea,text,bigint,boolean)",
-            "ecosuma_operacion.reasignar_instalacion_usuario(bigint,uuid,bytea,text,bigint,bigint,bigint)"
+            "ecosuma_operacion.reasignar_instalacion_usuario(bigint,uuid,bytea,text,bigint,bigint,bigint)",
+            "ecosuma_operacion.consultar_preferencias_notificaciones(bigint,bigint)",
+            "ecosuma_operacion.actualizar_preferencia_notificacion(bigint,bigint,text,boolean,bigint)",
+            "ecosuma_operacion.marcar_notificaciones_leidas(bigint,bigint,uuid)"
         )
         JdbcPool.WORKER -> emptyList() // La matriz completa se comprueba arriba. El worker aún no arranca.
         JdbcPool.CORREO -> listOf(

@@ -1,9 +1,11 @@
 package com.ecosuma.notifications
 
+import com.ecosuma.data.PostgresUserRepository
 import com.ecosuma.data.filasOperacion
 import com.ecosuma.data.operacion
 import com.ecosuma.database.JdbcPool
 import com.ecosuma.database.SecurityJdbc
+import com.ecosuma.models.Role
 import java.sql.Connection
 import java.sql.ResultSet
 import java.sql.SQLException
@@ -53,6 +55,12 @@ internal data class NotificacionDto(
     val fechaCreacion: String,
     val fechaLectura: String?
 )
+
+@Serializable
+internal data class PreferenciaNotificacionDto(val categoria: String, val habilitada: Boolean, val revision: Long)
+
+@Serializable
+internal data class LecturaMasivaDto(val fechaOperacion: String, val cantidadMarcadas: Long)
 
 @Serializable
 internal data class AnuncioDto(
@@ -173,6 +181,41 @@ internal class NotificationRepository(private val jdbc: SecurityJdbc = SecurityJ
         jdbc.operacion("SELECT ecosuma_operacion.marcar_notificacion_leida(?, ?, ?)", s.usuario, id, s.version) {
             it.getObject(1, OffsetDateTime::class.java).toString()
         }.single()
+
+    suspend fun preferencias(s: SesionNotificaciones): List<PreferenciaNotificacionDto> = operacionCiudadana(s) {
+        jdbc.operacion("SELECT * FROM ecosuma_operacion.consultar_preferencias_notificaciones(?, ?)",
+            s.usuario, s.version, convertir = ::preferencia)
+    }
+
+    suspend fun actualizarPreferencia(
+        s: SesionNotificaciones, categoria: String, habilitada: Boolean, revisionEsperada: Long
+    ): PreferenciaNotificacionDto = operacionCiudadana(s) {
+        jdbc.operacion("SELECT * FROM ecosuma_operacion.actualizar_preferencia_notificacion(?, ?, ?, ?, ?)",
+            s.usuario, s.version, categoria, habilitada, revisionEsperada,
+            transaction = true, convertir = ::preferencia).single()
+    }
+
+    suspend fun leerTodas(s: SesionNotificaciones, idOperacion: UUID): LecturaMasivaDto = operacionCiudadana(s) {
+        jdbc.operacion("SELECT * FROM ecosuma_operacion.marcar_notificaciones_leidas(?, ?, ?)",
+            s.usuario, s.version, idOperacion, transaction = true) {
+            LecturaMasivaDto(requireNotNull(it.fecha("fecha_operacion")), it.getLong("cantidad_marcadas"))
+        }.single()
+    }
+
+    private suspend fun <T> operacionCiudadana(s: SesionNotificaciones, bloque: suspend () -> T): T = try {
+        bloque()
+    } catch (error: SQLException) {
+        // Una sesión puede quedar obsoleta entre la autenticación HTTP y la llamada a la fachada.
+        if (error.sqlState == "42501" &&
+            !PostgresUserRepository(jdbc).verificarSesion(s.usuario, Role.CIUDADANO.name, s.version)) {
+            throw SQLException("Sesión obsoleta", "P0701")
+        }
+        throw error
+    }
+
+    private fun preferencia(fila: ResultSet) = PreferenciaNotificacionDto(
+        fila.getString("categoria"), fila.getBoolean("habilitada"), fila.getLong("revision")
+    )
 
     suspend fun anuncios(s: SesionNotificaciones, confirmados: Boolean, prioridad: Int?,
                          fecha: OffsetDateTime?, id: Long?, limite: Int) =
