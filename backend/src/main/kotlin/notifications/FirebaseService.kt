@@ -1,8 +1,6 @@
 package com.ecosuma.notifications
 
-import com.google.auth.oauth2.GoogleCredentials
-import com.google.firebase.FirebaseApp
-import com.google.firebase.FirebaseOptions
+import com.ecosuma.firebase.FirebaseAdminApp
 import com.google.firebase.messaging.AndroidConfig
 import com.google.firebase.messaging.AndroidNotification
 import com.google.firebase.messaging.FirebaseMessaging
@@ -10,12 +8,10 @@ import com.google.firebase.messaging.FirebaseMessagingException
 import com.google.firebase.messaging.Message
 import com.google.firebase.messaging.MessagingErrorCode
 import com.google.firebase.messaging.Notification
-import java.io.ByteArrayInputStream
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
-import java.util.Base64
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executor
 import kotlin.coroutines.resume
@@ -35,38 +31,11 @@ data class ResultadoNotificacion(
 )
 
 object FirebaseService {
-    private const val APP_NAME = "ecosuma-notifications"
-
-    @Volatile
-    private var firebaseApp: FirebaseApp? = null
-
     fun estaHabilitado(): Boolean = System.getenv("ECOSUMA_FIREBASE_ENABLED") == "true"
 
-    @Synchronized
     fun inicializar(): Boolean {
         if (!estaHabilitado()) return false
-        if (firebaseApp != null) return true
-
-        val credencialesBase64 = System.getenv("ECOSUMA_FIREBASE_CREDENTIALS_BASE64")
-            ?: error("Faltan las credenciales de Firebase")
-        val projectId = System.getenv("ECOSUMA_FIREBASE_PROJECT_ID")
-            ?: error("Falta el identificador del proyecto Firebase")
-        val credencialesBytes = Base64.getDecoder().decode(credencialesBase64)
-        val credenciales = try {
-            ByteArrayInputStream(credencialesBytes).use { GoogleCredentials.fromStream(it) }
-        } finally {
-            credencialesBytes.fill(0)
-        }
-
-        val opciones = FirebaseOptions.builder()
-            .setCredentials(credenciales)
-            .setProjectId(projectId)
-            .setConnectTimeout(10_000)
-            .setReadTimeout(20_000)
-            .setWriteTimeout(10_000)
-            .build()
-        firebaseApp = FirebaseApp.getApps().firstOrNull { it.name == APP_NAME }
-            ?: FirebaseApp.initializeApp(opciones, APP_NAME)
+        FirebaseAdminApp.obtener()
         return true
     }
 
@@ -86,8 +55,7 @@ object FirebaseService {
             return@withContext ResultadoNotificacion(enviada = false, codigoError = "DATOS_INVALIDOS")
         }
 
-        inicializar()
-        val app = checkNotNull(firebaseApp)
+        val app = FirebaseAdminApp.obtener()
         val notificacion = Notification.builder().setTitle(titulo).setBody(mensaje).build()
         val configAndroid = AndroidConfig.builder()
             .setPriority(AndroidConfig.Priority.HIGH)
