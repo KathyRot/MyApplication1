@@ -7,7 +7,7 @@ import java.net.URI
 
 internal enum class JdbcPool(val schemas: Set<String>, val signatures: Int) {
     API(setOf("ecosuma_api", "ecosuma_operacion", "ecosuma_estadisticas"), 114),
-    WORKER(setOf("ecosuma_worker"), 9),
+    WORKER(setOf("ecosuma_worker"), 14),
     CORREO(setOf("ecosuma_correo"), 3)
 }
 
@@ -156,7 +156,13 @@ private fun verificarCapacidad(connection: Connection, pool: JdbcPool, user: Str
             "ecosuma_operacion.actualizar_preferencia_notificacion(bigint,bigint,text,boolean,bigint)",
             "ecosuma_operacion.marcar_notificaciones_leidas(bigint,bigint,uuid)"
         )
-        JdbcPool.WORKER -> emptyList() // La matriz completa se comprueba arriba. El worker aún no arranca.
+        JdbcPool.WORKER -> listOf(
+            "ecosuma_worker.reclamar_eventos_outbox(integer)",
+            "ecosuma_worker.procesar_evento_outbox(bigint,uuid,integer)",
+            "ecosuma_worker.registrar_error_evento_outbox(bigint,uuid,text,text,boolean)",
+            "ecosuma_worker.recuperar_evento_outbox(bigint,text)",
+            "ecosuma_worker.purgar_outbox_completado(integer)"
+        )
         JdbcPool.CORREO -> listOf(
             "ecosuma_correo.preparar_solicitud_correo(text)",
             "ecosuma_correo.crear_solicitud_correo(text,bigint,text)",

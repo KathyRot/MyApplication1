@@ -9,7 +9,8 @@ import kotlinx.coroutines.withContext
 
 internal class SecurityJdbc(private val connect: (JdbcPool) -> Connection = DatabaseFactory::getConnection) {
     suspend fun <T> run(
-        pool: JdbcPool, transaction: Boolean = false, readOnlySnapshot: Boolean = false, operation: (Connection) -> T
+        pool: JdbcPool, transaction: Boolean = false, readOnlySnapshot: Boolean = false,
+        retryAborted: Boolean = true, operation: (Connection) -> T
     ): T =
         withContext(Dispatchers.IO) {
             var attempt = 1
@@ -24,7 +25,7 @@ internal class SecurityJdbc(private val connect: (JdbcPool) -> Connection = Data
                     }
                 } catch (error: SQLException) {
                     // Estos estados garantizan que PostgreSQL abortó la operación.
-                    if (attempt == 3 || (error.sqlState != "40001" && error.sqlState != "40P01")) {
+                    if (!retryAborted || attempt == 3 || (error.sqlState != "40001" && error.sqlState != "40P01")) {
                         throw SQLException("Error PostgreSQL de seguridad", error.sqlState)
                     }
                     delay(25L * attempt)

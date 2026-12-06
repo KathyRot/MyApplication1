@@ -14,8 +14,8 @@ internal suspend fun <T> SecurityJdbc.operacion(
 }
 
 internal suspend fun <T> SecurityJdbc.trabajo(
-    sql: String, vararg parametros: Any?, convertir: (ResultSet) -> T
-): List<T> = run(JdbcPool.WORKER, transaction = true) { conexion ->
+    sql: String, vararg parametros: Any?, retryAborted: Boolean = true, convertir: (ResultSet) -> T
+): List<T> = run(JdbcPool.WORKER, transaction = true, retryAborted = retryAborted) { conexion ->
     conexion.filasOperacion(sql, *parametros, convertir = convertir)
 }
 

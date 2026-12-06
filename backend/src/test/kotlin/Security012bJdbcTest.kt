@@ -1,12 +1,17 @@
 package com.ecosuma
 
+import com.ecosuma.data.ActorOperacion
+import com.ecosuma.data.BeneficioRepository
+import com.ecosuma.data.CentroAcopioRepository
 import com.ecosuma.data.VencimientoCanjesRepository
 import com.ecosuma.database.JdbcPool
 import com.ecosuma.database.SecurityJdbc
+import com.ecosuma.models.ActualizarCentroRequest
 import com.ecosuma.models.Role
 import com.ecosuma.notifications.ColaPostgres
 import com.ecosuma.notifications.EstadoEnvioNotificacion
 import com.ecosuma.notifications.NotificationRepository
+import com.ecosuma.notifications.OutboxDifusion
 import com.ecosuma.notifications.ResultadoEnvioDispositivo
 import com.ecosuma.notifications.SesionNotificaciones
 import com.ecosuma.notifications.procesarLote007
@@ -171,6 +176,112 @@ class Security012bJdbcTest {
     }
 
     @Test
+    fun centrosYBeneficiosSoloUsanLasFachadasDeNegocio() = runBlocking {
+        val centro = mapOf<Any, Any?>("id_centro" to 4L, "nombre" to "Centro",
+            "direccion" to "Calle", "activo" to true)
+        val beneficio = mapOf<Any, Any?>("id_beneficio" to 9L, "nombre" to "Cupón", "stock" to 1,
+            "activo" to true, "puntos_requeridos" to BigDecimal.TEN, "fecha_registro" to fecha)
+        val jdbc = Jdbc(JdbcPool.API) { funcion, _ ->
+            when (funcion) {
+                "crear_centro", "actualizar_mi_centro" -> listOf(centro)
+                "crear_beneficio", "ajustar_stock_beneficio", "reactivar_beneficio" -> listOf(beneficio)
+                else -> error("Función inesperada: $funcion")
+            }
+        }
+        val actor = ActorOperacion(12, 71)
+        val centros = CentroAcopioRepository(jdbc.seguridad)
+        val datos = ActualizarCentroRequest("Centro", "Calle", horario = "8 a 16", telefono = "")
+        centros.crear(actor, datos)
+        centros.actualizarMiCentro(actor, datos)
+        val beneficios = BeneficioRepository(jdbc.seguridad)
+        beneficios.crear(actor, "Cupón", null, BigDecimal.TEN, 1)
+        beneficios.ajustarStock(actor, 9, 1, "Reposición")
+        beneficios.reactivar(actor, 9, "Reposición")
+        assertEquals(listOf("crear_centro", "actualizar_mi_centro", "crear_beneficio",
+            "ajustar_stock_beneficio", "reactivar_beneficio"), jdbc.consultas)
+    }
+
+    @Test
+    fun outboxConfirmaCadaLoteAntesDeEnviarPorLaColaExistente() = runBlocking {
+        val reservaEnvio = UUID.randomUUID()
+        val publico = UUID.randomUUID()
+        var lotes = 0
+        var purgas = 0
+        val jdbc = Jdbc(JdbcPool.WORKER) { funcion, args ->
+            when (funcion) {
+                "reclamar_eventos_outbox" -> {
+                    assertEquals(listOf(3), args)
+                    listOf(mapOf("id_evento" to 45L, "id_reserva" to clave, "intento" to 1.toShort()))
+                }
+                "procesar_evento_outbox" -> {
+                    assertEquals(listOf(45L, clave, 500), args)
+                    val estado = if (++lotes == 1) "PROCESANDO" else "COMPLETADO"
+                    listOf(mapOf("estado" to estado))
+                }
+                "reclamar_envios_notificacion" -> listOf(mapOf("id_envio" to 18L, "id_reserva" to reservaEnvio))
+                "iniciar_intento_envio" -> listOf(mapOf("estado" to "PROCESANDO", "token_fcm" to "simulado",
+                    "id_publico" to publico, "canal_android" to "ecosuma_centros"))
+                "registrar_resultado_envio" -> listOf(emptyMap())
+                "recuperar_evento_outbox" -> {
+                    assertEquals(listOf(46L, "Incidencia resuelta"), args)
+                    listOf(emptyMap())
+                }
+                "purgar_outbox_completado" -> {
+                    assertEquals(listOf(1000), args)
+                    listOf(mapOf(1 to if (++purgas == 1) 1000 else 0))
+                }
+                else -> error("Función inesperada: $funcion")
+            }
+        }
+        val outbox = OutboxDifusion(jdbc.seguridad)
+        outbox.procesarLote { error("SQLSTATE inesperado: $it") }
+        procesarLote007(ColaPostgres(jdbc.seguridad), enviar = { envio, destino ->
+            assertEquals(publico, destino.idPublico)
+            assertEquals(listOf("reclamar_eventos_outbox", "procesar_evento_outbox", "procesar_evento_outbox",
+                "reclamar_envios_notificacion", "iniciar_intento_envio"), jdbc.commits)
+            assertEquals(5, jdbc.cierres)
+            ResultadoEnvioDispositivo(envio.id, EstadoEnvioNotificacion.ACEPTADO_FCM)
+        }) { error("SQLSTATE inesperado: $it") }
+        outbox.recuperar(46, "Incidencia resuelta")
+        outbox.purgar()
+        assertEquals(2, purgas)
+        assertEquals(jdbc.consultas, jdbc.commits)
+    }
+
+    @Test
+    fun outboxDescartaReservasObsoletasYRegistraErroresTrasRollback() = runBlocking {
+        var evento = 0L
+        val jdbc = Jdbc(JdbcPool.WORKER) { funcion, args ->
+            when (funcion) {
+                "reclamar_eventos_outbox" -> listOf(mapOf("id_evento" to ++evento, "id_reserva" to clave))
+                "procesar_evento_outbox" -> {
+                    val codigo = when (evento) {
+                        1L -> "P1302"
+                        2L, 4L -> "40001"
+                        else -> "23514"
+                    }
+                    throw SQLException("dato sensible", codigo)
+                }
+                "registrar_error_evento_outbox" -> {
+                    val permanente = evento == 3L
+                    assertEquals(listOf(evento, clave, if (permanente) "23514" else "40001",
+                        "Error al materializar el evento", permanente), args)
+                    if (evento == 4L) throw SQLException("reserva vencida", "P1302")
+                    listOf(mapOf(1 to if (permanente) "ERROR_PERMANENTE" else "REINTENTO"))
+                }
+                else -> error("Función inesperada: $funcion")
+            }
+        }
+        val outbox = OutboxDifusion(jdbc.seguridad)
+        repeat(4) { outbox.procesarLote { error("SQLSTATE inesperado: $it") } }
+        val registro = "registrar_error_evento_outbox"
+        val ciclo = listOf("reclamar_eventos_outbox", "commit", "close", "procesar_evento_outbox", "rollback", "close")
+        val registrar = listOf(registro, "commit", "close")
+        assertEquals(ciclo + ciclo + registrar + ciclo + registrar + ciclo + listOf(registro, "rollback", "close"),
+            jdbc.eventos)
+    }
+
+    @Test
     fun workerConfirmaReservaEIntentoAntesDeFcmYDelegaReintentosYVencimientos() = runBlocking {
         val reserva = UUID.fromString("d9def6a6-23df-45b6-9c66-fd36b6514315")
         val destino = UUID.fromString("d3cf5aa1-0997-4b60-8e0e-3e6257a523c8")
@@ -271,6 +382,7 @@ class Security012bJdbcTest {
     ) {
         val consultas = mutableListOf<String>()
         val commits = mutableListOf<String>()
+        val eventos = mutableListOf<String>()
         var cierres = 0
             private set
 
@@ -290,9 +402,14 @@ class Security012bJdbcTest {
                         if (pool == JdbcPool.WORKER) assertTrue(transaccion)
                         sentencia(argumentos[0] as String) { ultima = it }
                     }
-                    "commit" -> { assertTrue(transaccion); commits.add(requireNotNull(ultima)); null }
-                    "rollback" -> null
-                    "close" -> { cierres++; null }
+                    "commit" -> {
+                        assertTrue(transaccion)
+                        commits.add(requireNotNull(ultima))
+                        eventos.add("commit")
+                        null
+                    }
+                    "rollback" -> { eventos.add("rollback"); null }
+                    "close" -> { cierres++; eventos.add("close"); null }
                     else -> error(metodo)
                 }
             }
@@ -314,6 +431,7 @@ class Security012bJdbcTest {
                     "executeQuery" -> {
                         assertEquals(sql.count { it == '?' }, parametros.size)
                         consultas.add(funcion)
+                        eventos.add(funcion)
                         ejecutada(funcion)
                         filas(responder(funcion, parametros.values.toList()))
                     }

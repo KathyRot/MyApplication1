@@ -77,15 +77,16 @@ internal suspend fun procesarLote007(
 
 internal fun Application.programarNotificaciones() {
     val cola = ColaPostgres()
+    val outbox = OutboxDifusion()
     val log = environment.log
-    fun programar(intervalo: Long, tarea: suspend () -> Unit) {
+    fun programar(intervalo: Long, operacion: String = "cola 007", tarea: suspend () -> Unit) {
         val job = launch {
             while (isActive) {
                 val inicio = System.nanoTime()
                 try {
                     tarea()
                 } catch (e: SQLException) {
-                    log.warn("Operación de cola 007 fallida. SQLSTATE={}", e.sqlState)
+                    log.warn("Operación de {} fallida. SQLSTATE={}", operacion, e.sqlState)
                 }
                 val transcurrido = (System.nanoTime() - inicio) / 1_000_000
                 delay((intervalo - transcurrido).coerceAtLeast(1))
@@ -104,6 +105,10 @@ internal fun Application.programarNotificaciones() {
             if (disponible) procesarLote007(cola) { log.warn("Envío 007 pendiente de recuperación. SQLSTATE={}", it) }
         }
     }
-    programar(60_000, cola::recuperar)
-    programar(86_400_000, cola::purgar)
+    programar(60_000, tarea = cola::recuperar)
+    programar(86_400_000, tarea = cola::purgar)
+    programar(30_000, "outbox 013b") {
+        outbox.procesarLote { log.warn("Error de outbox 013b pendiente de registro. SQLSTATE={}", it) }
+    }
+    programar(86_400_000, "purga de outbox 013b", outbox::purgar)
 }

@@ -292,7 +292,7 @@ class Security013JdbcTest {
         assertEquals("TRANSACTION_READ_COMMITTED", configuraciones.getValue(JdbcPool.API).transactionIsolation)
         assertEquals("TRANSACTION_READ_COMMITTED", configuraciones.getValue(JdbcPool.WORKER).transactionIsolation)
         assertEquals(114, JdbcPool.API.signatures)
-        assertEquals(9, JdbcPool.WORKER.signatures)
+        assertEquals(14, JdbcPool.WORKER.signatures)
         assertEquals(3, JdbcPool.CORREO.signatures)
     }
 
