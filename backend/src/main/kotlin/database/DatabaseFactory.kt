@@ -62,7 +62,8 @@ internal fun configuracionesJdbc(env: (String) -> String?): Map<JdbcPool, Hikari
         val uri = runCatching { URI(url.removePrefix("jdbc:")) }.getOrNull()
         // La URL identifica el destino y no puede sustituir identidad, secreto ni controles JDBC.
         require(url.startsWith("jdbc:postgresql://") && uri?.host != null && uri.userInfo == null &&
-            uri.fragment == null && uri.path.length > 1 && uri.rawQuery == "sslmode=verify-full") {
+            uri.fragment == null && uri.path.length > 1 && (uri.rawQuery == "sslmode=verify-full" ||
+            uri.rawQuery == "sslmode=verify-full&sslrootcert=/app/certs/railway-postgres-root-ca.crt")) {
             "URL JDBC inválida para ${pool.name}; se requiere sslmode=verify-full"
         }
         val user = required("DB_USER")

@@ -296,6 +296,42 @@ class Security013JdbcTest {
         assertEquals(3, JdbcPool.CORREO.signatures)
     }
 
+    @Test
+    fun configuracionTlsRailwaySegura() {
+        val base = "jdbc:postgresql://postgres.railway.internal:5432/railway?"
+        val segura = base + "sslmode=verify-full&sslrootcert=/app/certs/railway-postgres-root-ca.crt"
+
+        fun variables(url: String) = JdbcPool.entries.flatMap { pool ->
+            val prefijo = "ECOSUMA_${pool.name}"
+            listOf(
+                "${prefijo}_JDBC_URL" to url,
+                "${prefijo}_DB_USER" to pool.name,
+                "${prefijo}_DB_PASSWORD" to "simulado"
+            )
+        }.toMap()
+
+        val configs = configuracionesJdbc(variables(segura)::get)
+
+        assertEquals(3, configs.size)
+        configs.values.forEach {
+            assertEquals(segura, it.jdbcUrl)
+        }
+
+        val inseguras = listOf(
+            base + "sslmode=require",
+            base + "sslmode=disable",
+            segura + "&sslmode=disable",
+            segura + "&user=otro",
+            base + "sslmode=verify-full&sslrootcert=/otro.crt"
+        )
+
+        inseguras.forEach { url ->
+            kotlin.test.assertFailsWith<IllegalArgumentException> {
+                configuracionesJdbc(variables(url)::get)
+            }
+        }
+    }
+
     private fun ApplicationTestBuilder.configurar(responder: (String, List<Any?>) -> List<Map<Any, Any?>>): JdbcDoble {
         environment { config = MapApplicationConfig() }
         val jdbc = JdbcDoble(responder)
